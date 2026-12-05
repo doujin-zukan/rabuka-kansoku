@@ -1042,6 +1042,7 @@ ${SERIES_NAMES[c.series]? `<span class="chip series">${esc(SERIES_NAMES[c.series
 <div class="price-row"><span>7日変動</span><span>${chgBadge(c.chg7) || "—"}</span></div>
 <div class="price-row"><span>30日変動</span><span>${chgBadge(c.chg30) || "—"}</span></div></div>
 </div>
+${c.buy? `<p class="muted small" style="margin-top:10px">買取目安はPRICE BASEが公表する相場の目安で、販売価格（カードラボ）とは出典・性質が異なります。当サイトは両出典の公表値をそのまま記録しているため、カードによっては買取目安が販売価格を上回る場合があります。</p>`: ""}
 <p style="margin-top:14px"><button class="btn ghost" type="button" data-mylist="${esc(c.code)}">☆ マイリストに追加</button>
 <a class="btn ghost" href="/compare/?c=${encodeURIComponent(c.code)}">他のカードと比較</a></p>
 <h2>価格推移</h2>
@@ -1124,7 +1125,7 @@ page("about/index.html", "/about/", "このサイトについて",
 <ul>
 <li><b>販売価格</b>：<a href="https://www.c-labo-online.jp/" rel="nofollow">カードラボ</a>のオンラインショップ公開価格</li>
 <li><b>カード画像</b>：カードラボの商品画像を参照表示しています</li>
-<li><b>買取目安</b>：<a href="https://price-base.com/useful/lovelive-kaitorilist" rel="nofollow">PRICE BASE</a>の高額買取目安表。実店舗の買取価格ではなく、相場の目安として表示しています</li>
+<li><b>買取目安</b>：<a href="https://price-base.com/useful/lovelive-kaitorilist" rel="nofollow">PRICE BASE</a>の高額買取目安表。実店舗の買取価格ではなく、相場の目安として表示しています。販売価格とは出典が異なるため、カードによっては買取目安が販売価格を上回る場合があります（両出典の公表値をそのまま記録しています）</li>
 </ul>
 <p>価格は1日1回記録し、変化した日だけを履歴に残します。表示価格は記録時点のもので、現在の価格・在庫を保証するものではありません。購入・売却の際は各店舗の最新価格をご確認ください。</p>
 <h2>収録範囲</h2>
