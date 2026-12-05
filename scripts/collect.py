@@ -14,6 +14,10 @@
 価格記録は「変化した日だけ記録」方式。同一 (code, source) で
 (price, stock) が前回記録と同一なら新規行を作らない。
 cards/boxes の last_seen は毎回更新する。
+
+商品画像はカードラボ一覧HTMLの各商品ブロック内の
+global_photo async_image_box の data-src を型番（boxesは商品ID）に
+紐付け、cards.image_url / boxes.image_url に保存する。
 """
 import argparse
 import datetime
@@ -172,10 +176,22 @@ def parse_clabo_text(text):
     return rows
 
 
+IMG_RE = re.compile(r'class="global_photo[^"]*"[^>]*data-src="([^"]+)"')
+
+
+def extract_image_url(block):
+    """商品ブロック内の商品画像URL（遅延読込用 data-src）を返す。"""
+    m = IMG_RE.search(block)
+    return html_mod.unescape(m.group(1)) if m else None
+
+
 def parse_clabo_html(page_html):
     # 商品ごとに <li class="list_item_cell ..."> ブロックへ分割し、
-    # ブロック内を1行化してテキスト解析器へ渡す（実HTML検証済み 2026-12-05）
+    # ブロック内を1行化してテキスト解析器へ渡す（実HTML検証済み 2026-12-05）。
+    # あわせてブロック内の商品画像URLを型番へ紐付けて image_url に載せる
+    # （1ブロック=1商品で、ブロック内から複数行は出ないことを検証済み）。
     lines = []
+    images = {}
     for block in re.split(r'<li class="list_item_cell', page_html)[1:]:
         text = re.sub(r"<(script|style)[^>]*>.*?</\1>", "", block,
                       flags=re.S)
@@ -185,7 +201,15 @@ def parse_clabo_html(page_html):
         text = text.replace(" 円", "円")
         if "【ラブカ】" in text:
             lines.append(text)
-    return parse_clabo_text("\n".join(lines))
+            img = extract_image_url(block)
+            if img:
+                for r in parse_clabo_text(text):
+                    images.setdefault(r["code"], img)
+    rows = parse_clabo_text("\n".join(lines))
+    for r in rows:
+        if r["code"] in images:
+            r["image_url"] = images[r["code"]]
+    return rows
 
 
 def clean_box_name(raw):
@@ -245,6 +269,7 @@ def parse_clabo_boxes_html(page_html):
             "kind": kind,
             "price": int(price_m.group(1).replace(",", "")),
             "stock": stock,
+            "image_url": extract_image_url(block),
         })
     return rows
 
@@ -320,7 +345,8 @@ CREATE TABLE IF NOT EXISTS cards (
   product TEXT,
   pack TEXT,
   first_seen TEXT NOT NULL,
-  last_seen TEXT NOT NULL
+  last_seen TEXT NOT NULL,
+  image_url TEXT
 );
 CREATE TABLE IF NOT EXISTS prices (
   code TEXT NOT NULL,
@@ -335,7 +361,8 @@ CREATE TABLE IF NOT EXISTS boxes (
   name TEXT NOT NULL,
   kind TEXT NOT NULL,
   first_seen TEXT NOT NULL,
-  last_seen TEXT NOT NULL
+  last_seen TEXT NOT NULL,
+  image_url TEXT
 );
 CREATE TABLE IF NOT EXISTS runs (
   date TEXT NOT NULL,
@@ -348,6 +375,18 @@ CREATE TABLE IF NOT EXISTS runs (
 """
 
 
+def migrate(conn):
+    """既存DBへの image_url 列追加（CREATE TABLE IF NOT EXISTS では
+    既存テーブルに列が増えないため、明示的に ALTER する）。"""
+    for table in ("cards", "boxes"):
+        cols = [r[1] for r in conn.execute(
+            "PRAGMA table_info(%s)" % table)]
+        if cols and "image_url" not in cols:
+            conn.execute(
+                "ALTER TABLE %s ADD COLUMN image_url TEXT" % table)
+    conn.commit()
+
+
 def store(conn, rows, source, today):
     by_code = {}
     for r in rows:
@@ -358,21 +397,26 @@ def store(conn, rows, source, today):
             def score(x):
                 return (x["price"] is not None, (x["stock"] or 0) > 0)
             if score(r) > score(cur):
+                if not r.get("image_url") and cur.get("image_url"):
+                    r = dict(r, image_url=cur["image_url"])
                 by_code[r["code"]] = r
+            elif not cur.get("image_url") and r.get("image_url"):
+                cur["image_url"] = r["image_url"]
     stored = 0
     for r in by_code.values():
         conn.execute(
             """INSERT INTO cards (code, name, rarity, series, product, pack,
-                                  first_seen, last_seen)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                                  first_seen, last_seen, image_url)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(code) DO UPDATE SET
                  name = excluded.name,
                  rarity = COALESCE(excluded.rarity, cards.rarity),
                  pack = CASE WHEN excluded.pack != '' THEN excluded.pack
                              ELSE cards.pack END,
-                 last_seen = excluded.last_seen""",
+                 last_seen = excluded.last_seen,
+                 image_url = COALESCE(excluded.image_url, cards.image_url)""",
             (r["code"], r["name"], r["rarity"], r["series"], r["product"],
-             r["pack"], today, today))
+             r["pack"], today, today, r.get("image_url")))
         if r["price"] is None:
             continue
         prev = conn.execute(
@@ -402,16 +446,22 @@ def store_boxes(conn, rows, today):
     """未開封BOX・デッキを boxes テーブル＋prices(source=clabo-box) へ。"""
     by_code = {}
     for r in rows:
+        cur = by_code.get(r["code"])
+        if cur and not r.get("image_url") and cur.get("image_url"):
+            r = dict(r, image_url=cur["image_url"])
         by_code[r["code"]] = r
     stored = 0
     for r in by_code.values():
         conn.execute(
-            """INSERT INTO boxes (code, name, kind, first_seen, last_seen)
-               VALUES (?, ?, ?, ?, ?)
+            """INSERT INTO boxes (code, name, kind, first_seen, last_seen,
+                                  image_url)
+               VALUES (?, ?, ?, ?, ?, ?)
                ON CONFLICT(code) DO UPDATE SET
                  name = excluded.name, kind = excluded.kind,
-                 last_seen = excluded.last_seen""",
-            (r["code"], r["name"], r["kind"], today, today))
+                 last_seen = excluded.last_seen,
+                 image_url = COALESCE(excluded.image_url, boxes.image_url)""",
+            (r["code"], r["name"], r["kind"], today, today,
+             r.get("image_url")))
         prev = conn.execute(
             """SELECT price, stock FROM prices
                WHERE code = ? AND source = 'clabo-box'
@@ -448,6 +498,7 @@ def main():
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
     conn = sqlite3.connect(DB_PATH)
     conn.executescript(SCHEMA)
+    migrate(conn)
 
     failed = []
     if args.source in ("pricebase", "all"):

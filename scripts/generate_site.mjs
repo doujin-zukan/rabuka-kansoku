@@ -290,6 +290,14 @@ h2::before{content:"";width:5px;height:20px;background:#f59e0b;border-radius:3px
 .card{background:#fff;border:1px solid #ece5d8;border-radius:12px;padding:14px 16px;box-shadow:0 1px 3px rgba(60,45,10,.05)}
 .card .name{font-weight:700;font-size:15px;line-height:1.45}
 .card .code{font-size:11px;color:#a8a29e;font-family:monospace}
+.card-top{display:flex;gap:10px;align-items:flex-start}
+.card-main{min-width:0;flex:1}
+.thumb{width:54px;height:76px;object-fit:cover;border-radius:6px;background:#f3eee2;border:1px solid #f1ead9;flex:none}
+.thumb-s{width:32px;height:45px;object-fit:cover;border-radius:4px;background:#f3eee2;border:1px solid #f1ead9;vertical-align:middle;margin-right:8px}
+.thumb-xs{width:20px;height:28px;object-fit:cover;border-radius:3px;vertical-align:middle;margin-right:5px}
+.ph{display:inline-flex;align-items:center;justify-content:center;color:#b8ab8d;font-size:10px;text-align:center;line-height:1.3}
+.card-photo{width:190px;max-width:62vw;height:auto;border-radius:10px;border:1px solid #ece5d8;background:#f3eee2}
+span.card-photo.ph{height:268px;font-size:12px;vertical-align:top}
 .chip{display:inline-block;background:#fef3c7;color:#92400e;border-radius:999px;padding:1px 9px;font-size:11px;margin:5px 4px 0 0}
 .chip.rarity{background:#f59e0b;color:#fff;font-weight:700}
 .chip.series{background:#e7e5e4;color:#44403c}
@@ -421,7 +429,7 @@ ${ADSENSE_SLOT_HTML ? `<div class="ad-slot">${ADSENSE_SLOT_HTML}</div>\n` : ""}$
 <footer><div class="inner">
 <nav><a href="/about/">このサイトについて</a><a href="/chart-index/about/">指数の説明</a><a href="/privacy/">プライバシーポリシー</a><a href="/contact/">お問い合わせ</a></nav>
 <p>価格データ出典：販売価格は<a href="https://www.c-labo-online.jp/" rel="nofollow">カードラボ</a>、買取目安は<a href="https://price-base.com/useful/lovelive-kaitorilist" rel="nofollow">PRICE BASE</a>の公開価格を記録したものです。価格は記録時点のもので、現在の価格・在庫を保証しません。</p>
-<p>${SITE}は個人運営の非公式サイトです。ラブライブ！シリーズおよびカードゲームの権利者とは関係ありません。カード画像は掲載していません。</p>
+<p>${SITE}は個人運営の非公式サイトです。ラブライブ！シリーズおよびカードゲームの権利者とは関係ありません。カード画像は出典元（カードラボ）の商品画像を参照表示しています。</p>
 </div></footer>
 <nav class="bottom-nav">${nav.bottom}</nav>
 <script src="/assets/app.js"></script>
@@ -452,12 +460,20 @@ function sparkline(hist, w = 200, h = 40, color = "#f59e0b") {
   const stroke = color || (up ? "#dc2626" : "#2563eb");
   return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><polyline points="${pts.join(" ")}" fill="none" stroke="${stroke}" stroke-width="2"/></svg>`;
 }
+function thumbHtml(item, cls = "thumb") {
+  if (item.image_url) {
+    return `<img class="${cls}" src="${esc(item.image_url)}" alt="${esc(item.name)}" loading="lazy">`;
+  }
+  return `<span class="${cls} ph">画像なし</span>`;
+}
 function cardHtml(c, rank = null) {
   const bh = baseHist(c);
   return `<div class="card">
+<div class="card-top">${thumbHtml(c)}<div class="card-main">
 <div class="name">${rank != null ? `<span class="rank-badge${rank <= 3 ? " r" + rank : ""}">${rank}</span>` : ""}<a href="/card/${slug(c.code)}/">${esc(c.name)}</a></div>
 <div class="code">${esc(c.code)}</div>
 <span class="chip rarity">${esc(c.rarity)}</span><span class="chip">${esc(c.pack_name)}</span>
+</div></div>
 <div class="price-row"><span>販売価格</span><span><b>${c.sell ? yen(c.sell.price) : "—"}</b> ${chgBadge(c.chg1)}</span></div>
 <div class="price-row"><span>買取目安</span><b>${c.buy ? yen(c.buy.price) : "—"}</b></div>
 ${sparkline(bh)}
@@ -466,9 +482,11 @@ ${sparkline(bh)}
 }
 function boxHtml(b, rank = null) {
   return `<div class="card">
+<div class="card-top">${thumbHtml(b)}<div class="card-main">
 <div class="name">${rank != null ? `<span class="rank-badge${rank <= 3 ? " r" + rank : ""}">${rank}</span>` : ""}<a href="/box/${b.code}/">${esc(b.name)}</a></div>
 <div class="code">${esc(b.code)}</div>
 <span class="chip rarity">${esc(b.kind)}</span>
+</div></div>
 <div class="price-row"><span>販売価格</span><span><b>${b.cur ? yen(b.cur.price) : "—"}</b> ${chgBadge(b.chg1)}</span></div>
 <div class="price-row"><span>在庫</span><b>${b.cur?.stock == null ? "受付中" : b.cur.stock + "個"}</b></div>
 ${sparkline(b.hist)}
@@ -650,12 +668,17 @@ page("all-card/index.html", "/all-card/", "カード一覧",
     var pts = vals.map(function(v,i){ return (2+i/(vals.length-1)*196).toFixed(1)+','+(37-(v-min)/span*34).toFixed(1); }).join(' ');
     return '<svg class="spark" width="200" height="40" viewBox="0 0 200 40"><polyline points="'+pts+'" fill="none" stroke="#f59e0b" stroke-width="2"/></svg>';
   }
+  function thumb(c){
+    return c.img ? '<img class="thumb" src="'+c.img+'" alt="" loading="lazy">'
+                 : '<span class="thumb ph">画像なし</span>';
+  }
   function render(){
     count.textContent = current.length + '件';
     results.innerHTML = current.slice(0, shown).map(function(c){
-      return '<div class="card"><div class="name"><a href="'+c.url+'">'+c.name+'</a></div>' +
+      return '<div class="card"><div class="card-top">' + thumb(c) + '<div class="card-main">' +
+      '<div class="name"><a href="'+c.url+'">'+c.name+'</a></div>' +
       '<div class="code">'+c.code+'</div>' +
-      '<span class="chip rarity">'+c.rarity+'</span><span class="chip">'+c.pack+'</span>' +
+      '<span class="chip rarity">'+c.rarity+'</span><span class="chip">'+c.pack+'</span></div></div>' +
       '<div class="price-row"><span>販売価格</span><span><b>'+yen(c.sell)+'</b> '+chg(c.chg1)+'</span></div>' +
       '<div class="price-row"><span>買取目安</span><b>'+yen(c.buy)+'</b></div>' +
       spark(c.hist) +
@@ -782,6 +805,7 @@ for (const b of boxes) {
     `${b.name}（未開封${b.kind}）の販売価格と価格推移。`,
     `<h1>${esc(b.name)}</h1>
 <p><span class="chip rarity">${esc(b.kind)}</span><span class="chip">未開封</span></p>
+<p>${thumbHtml(b, "card-photo")}</p>
 <div class="grid2">
 <div class="card"><div class="muted">販売価格（カードラボ）</div>
 <div class="big-price">${b.cur ? yen(b.cur.price) : "—"}</div>
@@ -858,6 +882,7 @@ history.replaceState(null,'','?'+params.toString());
 chips.innerHTML = selected.map(function(code,i){
 var c = byCode[code];
 return '<span class="chip" style="background:#fff;border:2px solid '+COLORS[i]+';color:#26221c;font-size:13px;padding:4px 12px">' +
+(c.img? '<img class="thumb-xs" src="'+c.img+'" alt="" loading="lazy">': '') +
 c.name+' <a href="#" data-remove="'+code+'" aria-label="外す">✕</a></span>';
 }).join('') || '<span class="muted">上の検索からカードを追加してください（例：高額カード同士の値動き比較）。</span>';
 chips.querySelectorAll('[data-remove]').forEach(function(a){
@@ -907,7 +932,7 @@ table.innerHTML = '<table><tr><th>カード</th><th>販売価格</th><th>買取�
 selected.map(function(code){
 var c = byCode[code];
 function chg(p){ return p==null?'—':(p>0?'+':'')+p.toFixed(1)+'%';}
-return '<tr><td><a href="'+c.url+'">'+c.name+'</a><div class="code small muted">'+c.code+'</div></td>' +
+return '<tr><td>'+(c.img? '<img class="thumb-s" src="'+c.img+'" alt="" loading="lazy">': '')+'<a href="'+c.url+'">'+c.name+'</a><div class="code small muted">'+c.code+'</div></td>' +
 '<td>'+yen(c.sell)+'</td><td>'+yen(c.buy)+'</td><td>'+chg(c.chg1)+'</td><td>'+chg(c.chg7)+'</td>' +
 '<td><span class="badge '+c.judgeKey+'">'+c.judgeLabel+'</span></td></tr>';
 }).join('') + '</table>';
@@ -943,15 +968,20 @@ var cls = p>0.05?'up':p<-0.05?'down':'flat';
 var arrow = p>0.05?'▲':p<-0.05?'▼':'―';
 return '<span class="chg '+cls+'">'+arrow+(p>0?'+':'')+p.toFixed(1)+'%</span>';
 }
+function thumb(x){
+return x.img ? '<img class="thumb" src="'+x.img+'" alt="" loading="lazy">'
+             : '<span class="thumb ph">画像なし</span>';
+}
 function render(){
 var list = window.RabukaMylist.list();
 empty.style.display = list.length? 'none': '';
 results.innerHTML = list.map(function(code){
 if (cards[code]) {
 var c = cards[code];
-return '<div class="card"><div class="name"><a href="'+c.url+'">'+c.name+'</a></div>' +
+return '<div class="card"><div class="card-top">' + thumb(c) + '<div class="card-main">' +
+'<div class="name"><a href="'+c.url+'">'+c.name+'</a></div>' +
 '<div class="code">'+c.code+'</div>' +
-'<span class="chip rarity">'+c.rarity+'</span><span class="chip">'+c.pack+'</span>' +
+'<span class="chip rarity">'+c.rarity+'</span><span class="chip">'+c.pack+'</span></div></div>' +
 '<div class="price-row"><span>販売価格</span><span><b>'+yen(c.sell)+'</b> '+chg(c.chg1)+'</span></div>' +
 '<div class="price-row"><span>買取目安</span><b>'+yen(c.buy)+'</b></div>' +
 '<div style="margin-top:8px"><span class="badge '+c.judgeKey+'">'+c.judgeLabel+'</span> ' +
@@ -959,8 +989,9 @@ return '<div class="card"><div class="name"><a href="'+c.url+'">'+c.name+'</a></
 }
 if (boxes[code]) {
 var b = boxes[code];
-return '<div class="card"><div class="name"><a href="'+b.url+'">'+b.name+'</a></div>' +
-'<span class="chip rarity">'+b.kind+'</span>' +
+return '<div class="card"><div class="card-top">' + thumb(b) + '<div class="card-main">' +
+'<div class="name"><a href="'+b.url+'">'+b.name+'</a></div>' +
+'<span class="chip rarity">'+b.kind+'</span></div></div>' +
 '<div class="price-row"><span>販売価格</span><span><b>'+yen(b.price)+'</b> '+chg(b.chg1)+'</span></div>' +
 '<div style="margin-top:8px"><button class="btn ghost" type="button" data-remove="'+code+'" style="padding:4px 12px;font-size:12px">外す</button></div></div>';
 }
@@ -992,6 +1023,7 @@ page(`card/${slug(c.code)}/index.html`, `/card/${slug(c.code)}/`,
 <span class="chip">${esc(c.pack_name)}</span>
 ${SERIES_NAMES[c.series]? `<span class="chip series">${esc(SERIES_NAMES[c.series])}</span>`: ""}
 <span class="chip">${esc(c.code)}</span></p>
+<p>${thumbHtml(c, "card-photo")}</p>
 <div class="grid2">
 <div class="card"><div class="muted">販売価格（カードラボ）</div>
 <div class="big-price">${c.sell? yen(c.sell.price): "—"}</div>
@@ -1036,12 +1068,12 @@ page("ranking/index.html", "/ranking/", "高額ランキング",
 <h2>販売価格（カードラボ）</h2>
 <table><tr><th>順位</th><th>カード</th><th>レアリティ</th><th>販売価格</th><th>前日比</th><th>判定</th></tr>
 ${bySellDesc.filter((c) => c.sell).slice(0, 100).map((c, i) =>
-`<tr><td><span class="rank-badge${i < 3? " r" + (i + 1): ""}">${i + 1}</span></td><td><a href="/card/${slug(c.code)}/">${esc(c.name)}</a><div class="code small muted">${esc(c.code)}</div></td><td>${esc(c.rarity)}</td><td><b>${yen(c.sell.price)}</b></td><td>${chgBadge(c.chg1) || "—"}</td><td><span class="badge ${c.judge.key}">${esc(c.judge.label)}</span></td></tr>`).join("")}
+`<tr><td><span class="rank-badge${i < 3? " r" + (i + 1): ""}">${i + 1}</span></td><td>${thumbHtml(c, "thumb-s")}<a href="/card/${slug(c.code)}/">${esc(c.name)}</a><div class="code small muted">${esc(c.code)}</div></td><td>${esc(c.rarity)}</td><td><b>${yen(c.sell.price)}</b></td><td>${chgBadge(c.chg1) || "—"}</td><td><span class="badge ${c.judge.key}">${esc(c.judge.label)}</span></td></tr>`).join("")}
 </table>
 <h2>買取目安（PRICE BASE）</h2>
 <table><tr><th>順位</th><th>カード</th><th>レアリティ</th><th>買取目安</th><th>判定</th></tr>
 ${byBuyDesc.filter((c) => c.buy).slice(0, 100).map((c, i) =>
-`<tr><td><span class="rank-badge${i < 3? " r" + (i + 1): ""}">${i + 1}</span></td><td><a href="/card/${slug(c.code)}/">${esc(c.name)}</a><div class="code small muted">${esc(c.code)}</div></td><td>${esc(c.rarity)}</td><td><b>${yen(c.buy.price)}</b></td><td><span class="badge ${c.judge.key}">${esc(c.judge.label)}</span></td></tr>`).join("")}
+`<tr><td><span class="rank-badge${i < 3? " r" + (i + 1): ""}">${i + 1}</span></td><td>${thumbHtml(c, "thumb-s")}<a href="/card/${slug(c.code)}/">${esc(c.name)}</a><div class="code small muted">${esc(c.code)}</div></td><td>${esc(c.rarity)}</td><td><b>${yen(c.buy.price)}</b></td><td><span class="badge ${c.judge.key}">${esc(c.judge.label)}</span></td></tr>`).join("")}
 </table>`);
 
 // ---------- 弾別・レアリティ別 ----------
@@ -1090,6 +1122,7 @@ page("about/index.html", "/about/", "このサイトについて",
 <h2>価格データの出典</h2>
 <ul>
 <li><b>販売価格</b>：<a href="https://www.c-labo-online.jp/" rel="nofollow">カードラボ</a>のオンラインショップ公開価格</li>
+<li><b>カード画像</b>：カードラボの商品画像を参照表示しています</li>
 <li><b>買取目安</b>：<a href="https://price-base.com/useful/lovelive-kaitorilist" rel="nofollow">PRICE BASE</a>の高額買取目安表。実店舗の買取価格ではなく、相場の目安として表示しています</li>
 </ul>
 <p>価格は1日1回記録し、変化した日だけを履歴に残します。表示価格は記録時点のもので、現在の価格・在庫を保証するものではありません。購入・売却の際は各店舗の最新価格をご確認ください。</p>
@@ -1102,7 +1135,7 @@ page("about/index.html", "/about/", "このサイトについて",
 <li>判定のベースは販売価格を優先し、販売価格が無いカードは買取目安で判定します（カードページに明記）。</li>
 </ul>
 <h2>免責</h2>
-<p>当サイトの情報は価格観測を目的としたもので、投資・売買の助言ではありません。カード画像は掲載していません。ラブライブ！シリーズおよびカードゲームの権利者とは関係のない非公式サイトです。</p>`);
+<p>当サイトの情報は価格観測を目的としたもので、投資・売買の助言ではありません。カード画像は出典元（カードラボ）の商品画像を参照表示しています。ラブライブ！シリーズおよびカードゲームの権利者とは関係のない非公式サイトです。</p>`);
 
 page("privacy/index.html", "/privacy/", "プライバシーポリシー",
   `${SITE}のプライバシーポリシー。`,
@@ -1116,7 +1149,7 @@ page("privacy/index.html", "/privacy/", "プライバシーポリシー",
 <h2>免責事項</h2>
 <p>当サイトに掲載する価格情報は、出典元の公開価格を記録したもので、正確性・最新性を保証するものではありません。当サイトの情報を利用して生じた損害について、運営者は責任を負いかねます。</p>
 <h2>著作権について</h2>
-<p>当サイトは非公式サイトであり、ラブライブ！シリーズおよびカードゲームの権利者とは関係ありません。カード名・商品名などの権利は各権利者に帰属します。カード画像は掲載していません。</p>`);
+<p>当サイトは非公式サイトであり、ラブライブ！シリーズおよびカードゲームの権利者とは関係ありません。カード名・商品名などの権利は各権利者に帰属します。カード画像は出典元の商品画像を参照表示しており、画像の権利も各権利者に帰属します。</p>`);
 
 page("contact/index.html", "/contact/", "お問い合わせ",
   `${SITE}へのお問い合わせ。`,
@@ -1131,6 +1164,7 @@ const clientData = {
   generated: today,
   cards: pubs.map((c) => ({
     code: c.code, name: c.name, rarity: c.rarity,
+    img: c.image_url ?? null,
     pack: c.pack_name, packKey: c.pack_key,
     sell: c.sell?.price ?? null, buy: c.buy?.price ?? null,
     stock: c.sell?.stock ?? null,
@@ -1141,6 +1175,7 @@ const clientData = {
   })),
   boxes: boxes.map((b) => ({
     code: b.code, name: b.name, kind: b.kind,
+    img: b.image_url ?? null,
     price: b.cur?.price ?? null, stock: b.cur?.stock ?? null,
     chg1: b.chg1, chg7: b.chg7,
     url: `/box/${b.code}/`,
