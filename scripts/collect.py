@@ -1,0 +1,504 @@
+#!/usr/bin/env python3
+"""ラブカ買取＆販売価格観測所 収集器。
+
+データ源:
+  - pricebase: PRICE BASE 買取目安表 (1ページ) を直接取得
+  - clabo: カードラボ販売価格一覧 (num=120, 全ページ) を直接取得。
+           シングルカードに加え、未開封BOX・デッキも別枠 (boxes) で
+           抽出する。取得は素のUA "Mozilla/5.0"・ページ間隔7秒が
+           実証済みの通る条件 (2026-12-05: 27ページ全て200)。
+           Chrome完全UA+Accept系ヘッダや urllib は403になった。
+           --clabo-from-dir で別経路取得したHTMLファイル群の
+           取り込みも可能。
+
+価格記録は「変化した日だけ記録」方式。同一 (code, source) で
+(price, stock) が前回記録と同一なら新規行を作らない。
+cards/boxes の last_seen は毎回更新する。
+"""
+import argparse
+import datetime
+import html as html_mod
+import os
+import re
+import sqlite3
+import sys
+import time
+import unicodedata
+import urllib.request
+import urllib.error
+
+BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DB_PATH = os.path.join(BASE, "data", "kansoku.db")
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+
+PRICEBASE_URL = "https://price-base.com/useful/lovelive-kaitorilist"
+CLABO_LIST = "https://www.c-labo-online.jp/product-list/2994/0/normal"
+
+RARITIES = {
+    "N", "R", "R+", "L", "L+", "P", "P+", "PE", "PE+", "SEC", "SECE",
+    "SECL", "SECS", "SEC+", "LLE", "SRE", "SRL", "AR", "PP", "DUO",
+    "SD", "PR", "PR+", "RE", "CL", "RM",
+}
+
+CODE_RE = re.compile(
+    r"(PL![A-Z]*|LL)-([A-Za-z]{1,4}\d{0,2})-([A-Za-z]?\d{1,3})"
+    r"(?:-([A-Za-z]{1,4}\+?))?"
+)
+
+
+def normalize_code(raw):
+    s = unicodedata.normalize("NFKC", raw).strip().upper().replace(" ", "")
+    m = re.match(r"^LL-PL([A-Z]*)-(.+)$", s)
+    if m:
+        s = "PL!" + m.group(1) + "-" + m.group(2)
+    return s
+
+
+def parse_code(raw):
+    s = normalize_code(raw)
+    m = CODE_RE.fullmatch(s)
+    if not m:
+        return None
+    series, product, _serial, rarity = m.groups()
+    if rarity is not None and rarity not in RARITIES:
+        rarity = None
+    return s, series, product.lower(), rarity
+
+
+def fetch(url):
+    req = urllib.request.Request(url, headers={
+        "User-Agent": UA,
+        "Accept": "text/html,application/xhtml+xml",
+        "Accept-Language": "ja,en;q=0.9",
+    })
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return r.read().decode("utf-8", errors="ignore")
+
+
+def fetch_curl(url):
+    """curl経由の取得。カードラボは素のUA "Mozilla/5.0" のみ・
+    追加ヘッダなし・ページ間隔7秒で全ページ200を確認済み
+    (2026-12-05)。Chrome完全UA+Accept系ヘッダや urllib は403。"""
+    import subprocess
+    proc = subprocess.run(
+        ["curl", "-s", "--max-time", "60",
+         "-A", "Mozilla/5.0",
+         "-w", "\n%{http_code}", url],
+        capture_output=True, text=True)
+    body, _, code = proc.stdout.rpartition("\n")
+    code = int(code) if code.strip().isdigit() else 0
+    if code != 200:
+        raise urllib.error.HTTPError(url, code or 0,
+                                     "curl http_code=%d" % code,
+                                     None, None)
+    return body
+
+
+def parse_pricebase(page_html):
+    rows = []
+    sections = re.split(
+        r'<div[^>]*class="pack-section"[^>]*data-pack="([^"]*)"[^>]*>',
+        page_html)
+    for i in range(1, len(sections) - 1, 2):
+        pack = html_mod.unescape(sections[i]).strip()
+        body = sections[i + 1]
+        for li in re.findall(r"<li>(.*?)</li>", body, re.S):
+            title_m = re.search(r'class="price-list-title"[^>]*>(.*?)</p>', li, re.S)
+            meta_m = re.search(r'class="price-list-meta"[^>]*>(.*?)</p>', li, re.S)
+            price_m = re.search(r'class="price-list-price"[^>]*>(.*?)</p>', li, re.S)
+            if not (title_m and meta_m):
+                continue
+            name = html_mod.unescape(re.sub(r"<[^>]+>", "", title_m.group(1))).strip()
+            meta = html_mod.unescape(re.sub(r"<[^>]+>", "", meta_m.group(1))).strip()
+            parts = meta.split()
+            if len(parts) < 2:
+                continue
+            rarity_label, raw_code = parts[0], parts[-1]
+            parsed = parse_code(raw_code)
+            if not parsed:
+                continue
+            code, series, product, rarity = parsed
+            price = None
+            if price_m:
+                ptxt = re.sub(r"<[^>]+>", "", price_m.group(1))
+                pm = re.search(r"[\d,]+", ptxt)
+                if pm:
+                    price = int(pm.group(0).replace(",", ""))
+            rows.append({
+                "code": code, "name": name,
+                "rarity": rarity or rarity_label,
+                "series": series, "product": product,
+                "pack": pack, "price": price, "stock": None,
+            })
+    return rows
+
+
+CLABO_EXCLUDE = ("プレイ用特価品",)
+
+
+def parse_clabo_text(text):
+    rows = []
+    for line in text.splitlines():
+        if "【ラブカ】" not in line:
+            continue
+        m = re.search(
+            r"【ラブカ】(.+?)【([^】]+)】\s*([A-Za-z0-9!+\-]+)\s+"
+            r"([\d,]+)円\s*\(税込\)\s*(在庫数(\d+)枚?|在庫なし)",
+            line)
+        if not m:
+            continue
+        name = m.group(1)
+        rarity_label = m.group(2)
+        raw_code = m.group(3)
+        price_s = m.group(4)
+        stock = int(m.group(6)) if m.group(6) else 0
+        if any(k in name for k in CLABO_EXCLUDE):
+            continue
+        parsed = parse_code(raw_code)
+        if not parsed:
+            continue
+        code, series, product, rarity = parsed
+        pack_m = re.search(
+            r"収録タイトル[:：]\s*(.+?)(?:\s+ご注文|\s+商品状態|$)", line)
+        pack = pack_m.group(1).strip() if pack_m else ""
+        rows.append({
+            "code": code, "name": name.strip(),
+            "rarity": rarity or rarity_label.strip(),
+            "series": series, "product": product,
+            "pack": pack, "price": int(price_s.replace(",", "")),
+            "stock": stock,
+        })
+    return rows
+
+
+def parse_clabo_html(page_html):
+    # 商品ごとに <li class="list_item_cell ..."> ブロックへ分割し、
+    # ブロック内を1行化してテキスト解析器へ渡す（実HTML検証済み 2026-12-05）
+    lines = []
+    for block in re.split(r'<li class="list_item_cell', page_html)[1:]:
+        text = re.sub(r"<(script|style)[^>]*>.*?</\1>", "", block,
+                      flags=re.S)
+        text = re.sub(r"<[^>]+>", " ", text)
+        text = html_mod.unescape(text)
+        text = re.sub(r"\s+", " ", text).strip()
+        text = text.replace(" 円", "円")
+        if "【ラブカ】" in text:
+            lines.append(text)
+    return parse_clabo_text("\n".join(lines))
+
+
+def clean_box_name(raw):
+    """BOX・デッキ商品名を表示用に整える。"""
+    s = raw.strip()
+    s = re.sub(r"^【予約】", "", s)
+    s = re.sub(r"^\[(新品ボックス|新品)\]", "", s)
+    s = s.replace("ラブライブ！シリーズ オフィシャルカードゲーム ", "")
+    s = re.sub(r"\[特典あり\]", "", s)
+    s = re.sub(r"\[\d{4}/\d{2}\]\s*$", "", s)      # [2602/28] 発売日
+    s = re.sub(r"\[\d{2}/\d{2}\]\s*$", "", s)      # [11/22]
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
+
+
+def parse_clabo_boxes_html(page_html):
+    """未開封BOX・スタートデッキ等を抽出する (実HTML検証済み 2026-12-05)。
+
+    対象: 商品名に [新品ボックス] を含むもの、および
+    スタートデッキ／Anniversaryデッキ。書籍・サプライは除外。
+    キーは店舗商品ID (box-<id>)。在庫は「在庫数N」「在庫なし」
+    「受付中」(予約・在庫数不明 → None) の3形。
+    """
+    rows = []
+    for block in re.split(r'<li class="list_item_cell', page_html)[1:]:
+        name_m = re.search(r'goods_name">(.*?)</span>', block, re.S)
+        if not name_m:
+            continue
+        raw_name = html_mod.unescape(
+            re.sub(r"<[^>]+>", "", name_m.group(1))).strip()
+        if "【ラブカ】" in raw_name:
+            continue
+        if "[新品ボックス]" in raw_name:
+            kind = "BOX"
+        elif "スタートデッキ" in raw_name or "Anniversaryデッキ" in raw_name:
+            kind = "デッキ"
+        else:
+            continue
+        pid_m = re.search(r"/product/(\d+)", block)
+        if not pid_m:
+            continue
+        text = re.sub(r"<[^>]+>", " ", block)
+        text = re.sub(r"\s+", " ", html_mod.unescape(text)).strip()
+        price_m = re.search(r"([\d,]+)\s?円\s*\(税込\)", text)
+        if not price_m:
+            continue
+        stock_m = re.search(r"在庫数(\d+)", text)
+        if stock_m:
+            stock = int(stock_m.group(1))
+        elif "在庫なし" in text:
+            stock = 0
+        else:
+            stock = None  # 受付中など
+        rows.append({
+            "code": "box-" + pid_m.group(1),
+            "name": clean_box_name(raw_name),
+            "kind": kind,
+            "price": int(price_m.group(1).replace(",", "")),
+            "stock": stock,
+        })
+    return rows
+
+
+class ClaboBlocked(Exception):
+    def __init__(self, page, code, reason, rows, box_rows):
+        super().__init__("HTTP %d at page %d" % (code, page))
+        self.page = page
+        self.code = code
+        self.reason = reason
+        self.rows = rows
+        self.box_rows = box_rows
+
+
+def collect_clabo_direct(today):
+    raw_dir = os.path.join(BASE, "data", "raw", "clabo", today)
+    os.makedirs(raw_dir, exist_ok=True)
+    rows, box_rows = [], []
+    try:
+        first = fetch_curl(CLABO_LIST + "?num=120&page=1")
+    except urllib.error.HTTPError as e:
+        raise ClaboBlocked(1, e.code, e.reason, rows, box_rows)
+    with open(os.path.join(raw_dir, "page-01.html"), "w",
+              encoding="utf-8") as f:
+        f.write(first)
+    total_m = re.search(r"([\d,]+)\s*件", first)
+    total = int(total_m.group(1).replace(",", "")) if total_m else 0
+    pages = max(1, (total + 119) // 120)
+    rows = parse_clabo_html(first)
+    box_rows = parse_clabo_boxes_html(first)
+    print("clabo: page 1/%d rows=%d boxes=%d total=%d"
+          % (pages, len(rows), len(box_rows), total), flush=True)
+    for p in range(2, pages + 1):
+        time.sleep(7)  # 実証済みの間隔。詰めると403になる
+        try:
+            page_html = fetch_curl(CLABO_LIST + "?num=120&page=" + str(p))
+        except urllib.error.HTTPError as e:
+            raise ClaboBlocked(p, e.code, e.reason, rows, box_rows)
+        with open(os.path.join(raw_dir, "page-%02d.html" % p), "w",
+                  encoding="utf-8") as f:
+            f.write(page_html)
+        page_rows = parse_clabo_html(page_html)
+        rows += page_rows
+        box_rows += parse_clabo_boxes_html(page_html)
+        print("clabo: page %d/%d rows=+%d cum=%d boxes=%d"
+              % (p, pages, len(page_rows), len(rows), len(box_rows)),
+              flush=True)
+    return rows, box_rows, total
+
+
+def collect_clabo_from_dir(d):
+    rows, box_rows = [], []
+    for fn in sorted(os.listdir(d)):
+        path = os.path.join(d, fn)
+        if not os.path.isfile(path):
+            continue
+        with open(path, encoding="utf-8", errors="ignore") as f:
+            content = f.read()
+        if fn.endswith(".html"):
+            rows += parse_clabo_html(content)
+            box_rows += parse_clabo_boxes_html(content)
+        elif fn.endswith(".txt"):
+            rows += parse_clabo_text(content)
+    return rows, box_rows
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS cards (
+  code TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  rarity TEXT,
+  series TEXT,
+  product TEXT,
+  pack TEXT,
+  first_seen TEXT NOT NULL,
+  last_seen TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS prices (
+  code TEXT NOT NULL,
+  source TEXT NOT NULL,
+  date TEXT NOT NULL,
+  price INTEGER,
+  stock INTEGER,
+  PRIMARY KEY (code, source, date)
+);
+CREATE TABLE IF NOT EXISTS boxes (
+  code TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  first_seen TEXT NOT NULL,
+  last_seen TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS runs (
+  date TEXT NOT NULL,
+  source TEXT NOT NULL,
+  fetched INTEGER NOT NULL,
+  stored INTEGER NOT NULL,
+  note TEXT,
+  PRIMARY KEY (date, source)
+);
+"""
+
+
+def store(conn, rows, source, today):
+    by_code = {}
+    for r in rows:
+        cur = by_code.get(r["code"])
+        if cur is None:
+            by_code[r["code"]] = r
+        else:
+            def score(x):
+                return (x["price"] is not None, (x["stock"] or 0) > 0)
+            if score(r) > score(cur):
+                by_code[r["code"]] = r
+    stored = 0
+    for r in by_code.values():
+        conn.execute(
+            """INSERT INTO cards (code, name, rarity, series, product, pack,
+                                  first_seen, last_seen)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(code) DO UPDATE SET
+                 name = excluded.name,
+                 rarity = COALESCE(excluded.rarity, cards.rarity),
+                 pack = CASE WHEN excluded.pack != '' THEN excluded.pack
+                             ELSE cards.pack END,
+                 last_seen = excluded.last_seen""",
+            (r["code"], r["name"], r["rarity"], r["series"], r["product"],
+             r["pack"], today, today))
+        if r["price"] is None:
+            continue
+        prev = conn.execute(
+            """SELECT price, stock FROM prices
+               WHERE code = ? AND source = ? ORDER BY date DESC LIMIT 1""",
+            (r["code"], source)).fetchone()
+        if prev and prev[0] == r["price"] and prev[1] == r["stock"]:
+            continue
+        conn.execute(
+            """INSERT OR REPLACE INTO prices (code, source, date, price, stock)
+               VALUES (?, ?, ?, ?, ?)""",
+            (r["code"], source, today, r["price"], r["stock"]))
+        stored += 1
+    conn.execute(
+        """INSERT INTO runs (date, source, fetched, stored, note)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(date, source) DO UPDATE SET
+             fetched = excluded.fetched,
+             stored = MAX(runs.stored, excluded.stored),
+             note = excluded.note""",
+        (today, source, len(rows), stored, "unique=" + str(len(by_code))))
+    conn.commit()
+    return len(by_code), stored
+
+
+def store_boxes(conn, rows, today):
+    """未開封BOX・デッキを boxes テーブル＋prices(source=clabo-box) へ。"""
+    by_code = {}
+    for r in rows:
+        by_code[r["code"]] = r
+    stored = 0
+    for r in by_code.values():
+        conn.execute(
+            """INSERT INTO boxes (code, name, kind, first_seen, last_seen)
+               VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT(code) DO UPDATE SET
+                 name = excluded.name, kind = excluded.kind,
+                 last_seen = excluded.last_seen""",
+            (r["code"], r["name"], r["kind"], today, today))
+        prev = conn.execute(
+            """SELECT price, stock FROM prices
+               WHERE code = ? AND source = 'clabo-box'
+               ORDER BY date DESC LIMIT 1""",
+            (r["code"],)).fetchone()
+        if prev and prev[0] == r["price"] and prev[1] == r["stock"]:
+            continue
+        conn.execute(
+            """INSERT OR REPLACE INTO prices (code, source, date, price, stock)
+               VALUES (?, 'clabo-box', ?, ?, ?)""",
+            (r["code"], today, r["price"], r["stock"]))
+        stored += 1
+    conn.execute(
+        """INSERT INTO runs (date, source, fetched, stored, note)
+           VALUES (?, 'clabo-box', ?, ?, ?)
+           ON CONFLICT(date, source) DO UPDATE SET
+             fetched = excluded.fetched,
+             stored = MAX(runs.stored, excluded.stored),
+             note = excluded.note""",
+        (today, len(rows), stored, "unique=" + str(len(by_code))))
+    conn.commit()
+    return len(by_code), stored
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("source", choices=["pricebase", "clabo", "all"])
+    ap.add_argument("--clabo-from-dir", default=None)
+    ap.add_argument("--date", default=None)
+    args = ap.parse_args()
+    today = args.date or datetime.datetime.now(
+        datetime.timezone(datetime.timedelta(hours=9))).strftime("%Y-%m-%d")
+
+    os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
+    conn = sqlite3.connect(DB_PATH)
+    conn.executescript(SCHEMA)
+
+    failed = []
+    if args.source in ("pricebase", "all"):
+        try:
+            rows = parse_pricebase(fetch(PRICEBASE_URL))
+            uniq, stored = store(conn, rows, "pricebase", today)
+            print("pricebase: fetched=%d unique=%d stored=%d"
+                  % (len(rows), uniq, stored))
+        except Exception as e:
+            print("pricebase: FAILED %s" % e, file=sys.stderr)
+            failed.append("pricebase")
+    if args.source in ("clabo", "all"):
+        try:
+            if args.clabo_from_dir:
+                rows, box_rows = collect_clabo_from_dir(args.clabo_from_dir)
+                note = "from-dir " + args.clabo_from_dir
+            else:
+                rows, box_rows, total = collect_clabo_direct(today)
+                note = "direct total=%d" % total
+            uniq, stored = store(conn, rows, "clabo", today)
+            print("clabo: fetched=%d unique=%d stored=%d (%s)"
+                  % (len(rows), uniq, stored, note))
+            b_uniq, b_stored = store_boxes(conn, box_rows, today)
+            print("clabo-box: fetched=%d unique=%d stored=%d"
+                  % (len(box_rows), b_uniq, b_stored))
+        except ClaboBlocked as e:
+            # 403等で途中停止。取得済み分だけ保存し、叩き続けない
+            uniq, stored = (0, 0)
+            if e.rows:
+                uniq, stored = store(conn, e.rows, "clabo", today)
+            if e.box_rows:
+                store_boxes(conn, e.box_rows, today)
+            conn.execute(
+                """INSERT OR REPLACE INTO runs
+                   (date, source, fetched, stored, note)
+                   VALUES (?, 'clabo', ?, ?, ?)""",
+                (today, len(e.rows), stored,
+                 "BLOCKED HTTP %d %s at page %d unique=%d"
+                 % (e.code, e.reason, e.page, uniq)))
+            conn.commit()
+            print("clabo: BLOCKED HTTP %d %s at page %d "
+                  "(fetched=%d unique=%d stored=%d)"
+                  % (e.code, e.reason, e.page, len(e.rows), uniq, stored),
+                  file=sys.stderr)
+            failed.append("clabo")
+        except Exception as e:
+            print("clabo: FAILED %s" % e, file=sys.stderr)
+            failed.append("clabo")
+    conn.close()
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
