@@ -293,6 +293,7 @@ h2::before{content:"";width:5px;height:20px;background:#f59e0b;border-radius:3px
 .card-top{display:flex;gap:10px;align-items:flex-start}
 .card-main{min-width:0;flex:1}
 .thumb{width:54px;height:76px;object-fit:cover;border-radius:6px;background:#f3eee2;border:1px solid #f1ead9;flex:none}
+.thumb-l{width:80px;height:113px;object-fit:cover;border-radius:8px;background:#f3eee2;border:1px solid #f1ead9;flex:none}
 .thumb-s{width:32px;height:45px;object-fit:cover;border-radius:4px;background:#f3eee2;border:1px solid #f1ead9;vertical-align:middle;margin-right:8px}
 .thumb-xs{width:20px;height:28px;object-fit:cover;border-radius:3px;vertical-align:middle;margin-right:5px}
 .ph{display:inline-flex;align-items:center;justify-content:center;color:#b8ab8d;font-size:10px;text-align:center;line-height:1.3}
@@ -466,10 +467,10 @@ function thumbHtml(item, cls = "thumb") {
   }
   return `<span class="${cls} ph">画像なし</span>`;
 }
-function cardHtml(c, rank = null) {
+function cardHtml(c, rank = null, thumbCls = "thumb") {
   const bh = baseHist(c);
   return `<div class="card">
-<div class="card-top">${thumbHtml(c)}<div class="card-main">
+<div class="card-top">${thumbHtml(c, thumbCls)}<div class="card-main">
 <div class="name">${rank != null ? `<span class="rank-badge${rank <= 3 ? " r" + rank : ""}">${rank}</span>` : ""}<a href="/card/${slug(c.code)}/">${esc(c.name)}</a></div>
 <div class="code">${esc(c.code)}</div>
 <span class="chip rarity">${esc(c.rarity)}</span><span class="chip">${esc(c.pack_name)}</span>
@@ -592,6 +593,10 @@ page("index.html", "/", "",
 </div>
 </div>
 
+<h2>高額ランキング（販売価格）</h2>
+<div class="cards">${bySellDesc.slice(0, 12).map((c, i) => cardHtml(c, i + 1, "thumb-l")).join("")}</div>
+<p><a href="/ranking/">高額ランキングをもっと見る →</a>　<a href="/all-card/">カード一覧で探す →</a></p>
+
 <h2>高騰トレンド（前日比）</h2>
 ${risers.length
     ? `<div class="cards">${risers.map((c, i) => cardHtml(c, i + 1)).join("")}</div>`
@@ -601,10 +606,6 @@ ${risers.length
 ${fallers.length
     ? `<div class="cards">${fallers.map((c, i) => cardHtml(c, i + 1)).join("")}</div>`
     : `<div class="panel muted">観測${recordDays}日目のため、変動ランキングは価格の変化が記録され次第表示します。</div>`}
-
-<h2>高額ランキング（販売価格）</h2>
-<div class="cards">${bySellDesc.slice(0, 12).map((c, i) => cardHtml(c, i + 1)).join("")}</div>
-<p><a href="/ranking/">高額ランキングをもっと見る →</a>　<a href="/all-card/">カード一覧で探す →</a></p>
 
 <h2>新着収録カード</h2>
 <div class="cards">${newest.map((c) => cardHtml(c)).join("")}</div>
