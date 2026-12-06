@@ -96,7 +96,7 @@ function dateRange(a, b) {
 // ---------- 価格履歴の束ねと派生値 ----------
 const byCode = new Map();
 for (const c of cards) {
-  byCode.set(c.code, { ...c, hist: { clabo: [], pricebase: [] } });
+  byCode.set(c.code, { ...c, hist: { clabo: [], pricebase: [], kaitori: [] } });
 }
 const boxesByCode = new Map();
 for (const b of boxRows) boxesByCode.set(b.code, { ...b, hist: [] });
@@ -106,7 +106,7 @@ for (const p of priceRows) {
     if (b) b.hist.push(p);
   } else {
     const c = byCode.get(p.code);
-    if (c) c.hist[p.source].push(p);
+    if (c && c.hist[p.source]) c.hist[p.source].push(p);
   }
 }
 
@@ -170,6 +170,7 @@ function baseHist(card) {
 for (const c of byCode.values()) {
   c.sell = latest(c.hist.clabo);
   c.buy = latest(c.hist.pricebase);
+  c.buyKaitori = latest(c.hist.kaitori);
   c.judge = judge(c);
   const bh = baseHist(c);
   c.chg1 = changePct(bh, 1);
@@ -429,7 +430,7 @@ ${ADSENSE_SLOT_HTML ? `<div class="ad-slot">${ADSENSE_SLOT_HTML}</div>\n` : ""}$
 </main>
 <footer><div class="inner">
 <nav><a href="/about/">このサイトについて</a><a href="/chart-index/about/">指数の説明</a><a href="/privacy/">プライバシーポリシー</a><a href="/contact/">お問い合わせ</a></nav>
-<p>価格データ出典：販売価格は<a href="https://www.c-labo-online.jp/" rel="nofollow">カードラボ</a>、買取目安は<a href="https://price-base.com/useful/lovelive-kaitorilist" rel="nofollow">PRICE BASE</a>の公開価格を記録したものです。価格は記録時点のもので、現在の価格・在庫を保証しません。</p>
+<p>価格データ出典：販売価格は<a href="https://www.c-labo-online.jp/" rel="nofollow">カードラボ</a>、買取目安は<a href="https://price-base.com/useful/lovelive-kaitorilist" rel="nofollow">PRICE BASE</a>、買取価格は<a href="https://www.c-labo-kaitori.jp/" rel="nofollow">カードラボ買取</a>の公開価格を記録したものです。価格は記録時点のもので、現在の価格・在庫を保証しません。</p>
 <p>${SITE}は個人運営の非公式サイトです。ラブライブ！シリーズおよびカードゲームの権利者とは関係ありません。カード画像は出典元（カードラボ）の商品画像を参照表示しています。</p>
 </div></footer>
 <nav class="bottom-nav">${nav.bottom}</nav>
@@ -570,6 +571,8 @@ const bySellDesc = [...pubs].sort((a, b) =>
   (b.sell?.price ?? b.buy?.price ?? 0) - (a.sell?.price ?? a.buy?.price ?? 0));
 const byBuyDesc = [...pubs].sort((a, b) =>
   (b.buy?.price ?? 0) - (a.buy?.price ?? 0));
+const byBuyKaitoriDesc = [...pubs].sort((a, b) =>
+  (b.buyKaitori?.price ?? 0) - (a.buyKaitori?.price ?? 0));
 const movers = pubs.filter((c) => c.chg1 != null && Math.abs(c.chg1) > 0.05);
 const risers = [...movers].sort((a, b) => b.chg1 - a.chg1).slice(0, 8);
 const fallers = [...movers].sort((a, b) => a.chg1 - b.chg1).slice(0, 8);
@@ -586,7 +589,7 @@ page("index.html", "/", "",
 <p>ラブライブ！カードゲーム（ラブカ）の販売価格と買取目安を毎日記録し、価格の推移・高騰下落トレンド・買い時をカード別に確認できます。記録は${firstDate}開始、現在${recordDays}日分です。</p>
 <div class="stats">
 <div class="stat"><div class="num">${pubs.length.toLocaleString()}</div><div class="label">収録カード（種）</div></div>
-<div class="stat"><div class="num">${todayStored.toLocaleString()}</div><div class="label">本日の価格記録（件）</div></div>
+<div class="stat"><div class="num">${todayStored.toLocaleString()}</div><div class="label">本日の変動記録（件）</div></div>
 <div class="stat"><div class="num">${indexNow ? indexNow.value.toFixed(2) : "—"}</div><div class="label">ラブカ指数 ${chgBadge(indexChg)}</div></div>
 <div class="stat"><div class="num">${boxes.length}</div><div class="label">収録BOX・デッキ（種）</div></div>
 <div class="stat"><div class="num">${recordDays}日</div><div class="label">観測日数（更新中）</div></div>
@@ -1032,6 +1035,9 @@ ${SERIES_NAMES[c.series]? `<span class="chip series">${esc(SERIES_NAMES[c.series
 <div class="card"><div class="muted">買取目安（PRICE BASE）</div>
 <div class="big-price">${c.buy? yen(c.buy.price): "—"}</div>
 <div class="muted small">${c.buy? `${c.buy.date}記録`: "価格表示なし"} ${chgBadge(changePct(c.hist.pricebase, 1), "前日比 ")}</div></div>
+<div class="card"><div class="muted">買取価格（カードラボ買取）</div>
+<div class="big-price">${c.buyKaitori? yen(c.buyKaitori.price): "—"}</div>
+<div class="muted small">${c.buyKaitori? `${c.buyKaitori.date}記録／募集 ${c.buyKaitori.stock == null? "受付中": c.buyKaitori.stock + "枚まで"}`: "価格表示なし"} ${chgBadge(changePct(c.hist.kaitori, 1), "前日比 ")}</div></div>
 <div class="card"><div class="muted">買い時判定（${srcLabel}ベース）</div>
 <div style="margin:8px 0"><span class="badge ${j.key}" style="font-size:16px;padding:3px 14px">${esc(j.label)}</span></div>
 <div class="muted small">${esc(j.reason || "")}</div></div>
@@ -1042,25 +1048,31 @@ ${SERIES_NAMES[c.series]? `<span class="chip series">${esc(SERIES_NAMES[c.series
 <div class="price-row"><span>7日変動</span><span>${chgBadge(c.chg7) || "—"}</span></div>
 <div class="price-row"><span>30日変動</span><span>${chgBadge(c.chg30) || "—"}</span></div></div>
 </div>
-${c.buy? `<p class="muted small" style="margin-top:10px">買取目安はPRICE BASEが公表する相場の目安で、販売価格（カードラボ）とは出典・性質が異なります。当サイトは両出典の公表値をそのまま記録しているため、カードによっては買取目安が販売価格を上回る場合があります。</p>`: ""}
+${(c.buy || c.buyKaitori)? `<p class="muted small" style="margin-top:10px">買取は出典ごとに併記しています。買取目安（PRICE BASE）は相場の目安、買取価格（カードラボ買取）はカードラボの買取店舗の公表価格です。販売価格（カードラボ）とは出典・性質が異なるため、買取側の価格が販売価格を上回る場合があります。</p>`: ""}
 <p style="margin-top:14px"><button class="btn ghost" type="button" data-mylist="${esc(c.code)}">☆ マイリストに追加</button>
 <a class="btn ghost" href="/compare/?c=${encodeURIComponent(c.code)}">他のカードと比較</a></p>
 <h2>価格推移</h2>
 <div class="panel">${priceChart([
 { label: "販売価格（カードラボ）", color: "#d97706", hist: c.hist.clabo},
 { label: "買取目安（PRICE BASE）", color: "#2563eb", hist: c.hist.pricebase},
+{ label: "買取価格（カードラボ買取）", color: "#059669", hist: c.hist.kaitori},
 ])}</div>
 ${c.hist.clabo.length? `<h2>販売価格の記録</h2>
 <table><tr><th>記録日</th><th>価格</th><th>在庫</th></tr>
 ${[...c.hist.clabo].reverse().map((h) =>
 `<tr><td>${h.date}</td><td>${yen(h.price)}</td><td>${h.stock == null? "—": h.stock + "枚"}</td></tr>`).join("")}
 </table>`: ""}
-${c.hist.pricebase.length? `<h2>買取目安の記録</h2>
+${c.hist.pricebase.length? `<h2>買取目安の記録（PRICE BASE）</h2>
 <table><tr><th>記録日</th><th>価格</th></tr>
 ${[...c.hist.pricebase].reverse().map((h) =>
 `<tr><td>${h.date}</td><td>${yen(h.price)}</td></tr>`).join("")}
 </table>`: ""}
-<p class="muted small">価格は変化した日だけ記録しています。記録の無い日は前回記録と同価格です。観測開始 ${c.first_seen}／最終確認 ${c.last_seen}。出典：<a href="https://www.c-labo-online.jp/" rel="nofollow">カードラボ</a>（販売価格）、<a href="https://price-base.com/useful/lovelive-kaitorilist" rel="nofollow">PRICE BASE</a>（買取目安）。</p>`);
+${c.hist.kaitori.length? `<h2>買取価格の記録（カードラボ買取）</h2>
+<table><tr><th>記録日</th><th>価格</th><th>募集</th></tr>
+${[...c.hist.kaitori].reverse().map((h) =>
+`<tr><td>${h.date}</td><td>${yen(h.price)}</td><td>${h.stock == null? "受付中": h.stock + "枚まで"}</td></tr>`).join("")}
+</table>`: ""}
+<p class="muted small">価格は変化した日だけ記録しています。記録の無い日は前回記録と同価格です。観測開始 ${c.first_seen}／最終確認 ${c.last_seen}。出典：<a href="https://www.c-labo-online.jp/" rel="nofollow">カードラボ</a>（販売価格）、<a href="https://price-base.com/useful/lovelive-kaitorilist" rel="nofollow">PRICE BASE</a>（買取目安）、<a href="https://www.c-labo-kaitori.jp/" rel="nofollow">カードラボ買取</a>（買取価格）。</p>`);
 }
 
 // ---------- ランキング ----------
@@ -1076,6 +1088,11 @@ ${bySellDesc.filter((c) => c.sell).slice(0, 100).map((c, i) =>
 <table><tr><th>順位</th><th>カード</th><th>レアリティ</th><th>買取目安</th><th>判定</th></tr>
 ${byBuyDesc.filter((c) => c.buy).slice(0, 100).map((c, i) =>
 `<tr><td><span class="rank-badge${i < 3? " r" + (i + 1): ""}">${i + 1}</span></td><td>${thumbHtml(c, "thumb-s")}<a href="/card/${slug(c.code)}/">${esc(c.name)}</a><div class="code small muted">${esc(c.code)}</div></td><td>${esc(c.rarity)}</td><td><b>${yen(c.buy.price)}</b></td><td><span class="badge ${c.judge.key}">${esc(c.judge.label)}</span></td></tr>`).join("")}
+</table>
+<h2>買取価格（カードラボ買取）</h2>
+<table><tr><th>順位</th><th>カード</th><th>レアリティ</th><th>買取価格</th><th>判定</th></tr>
+${byBuyKaitoriDesc.filter((c) => c.buyKaitori).slice(0, 100).map((c, i) =>
+`<tr><td><span class="rank-badge${i < 3? " r" + (i + 1): ""}">${i + 1}</span></td><td>${thumbHtml(c, "thumb-s")}<a href="/card/${slug(c.code)}/">${esc(c.name)}</a><div class="code small muted">${esc(c.code)}</div></td><td>${esc(c.rarity)}</td><td><b>${yen(c.buyKaitori.price)}</b></td><td><span class="badge ${c.judge.key}">${esc(c.judge.label)}</span></td></tr>`).join("")}
 </table>`);
 
 // ---------- 弾別・レアリティ別 ----------
@@ -1125,7 +1142,8 @@ page("about/index.html", "/about/", "このサイトについて",
 <ul>
 <li><b>販売価格</b>：<a href="https://www.c-labo-online.jp/" rel="nofollow">カードラボ</a>のオンラインショップ公開価格</li>
 <li><b>カード画像</b>：カードラボの商品画像を参照表示しています</li>
-<li><b>買取目安</b>：<a href="https://price-base.com/useful/lovelive-kaitorilist" rel="nofollow">PRICE BASE</a>の高額買取目安表。実店舗の買取価格ではなく、相場の目安として表示しています。販売価格とは出典が異なるため、カードによっては買取目安が販売価格を上回る場合があります（両出典の公表値をそのまま記録しています）</li>
+<li><b>買取目安</b>：<a href="https://price-base.com/useful/lovelive-kaitorilist" rel="nofollow">PRICE BASE</a>の高額買取目安表。実店舗の買取価格ではなく、相場の目安として表示しています。販売価格とは出典が異なるため、カードによっては買取目安が販売価格を上回る場合があります（公表値をそのまま記録しています）</li>
+<li><b>買取価格</b>：<a href="https://www.c-labo-kaitori.jp/" rel="nofollow">カードラボ買取</a>の買取価格表。カードラボの買取店舗が公表する実際の買取価格です。買取目安（PRICE BASE）とあわせて、カードページに出典付きで併記しています</li>
 </ul>
 <p>価格は1日1回記録し、変化した日だけを履歴に残します。表示価格は記録時点のもので、現在の価格・在庫を保証するものではありません。購入・売却の際は各店舗の最新価格をご確認ください。</p>
 <h2>収録範囲</h2>

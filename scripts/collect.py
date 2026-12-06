@@ -3,6 +3,11 @@
 
 データ源:
   - pricebase: PRICE BASE 買取目安表 (1ページ) を直接取得
+  - kaitori: カードラボ買取 (c-labo-kaitori.jp) のラブライブ！OCG
+           カテゴリ一覧 (num=120, 全ページ) を直接取得。買取価格と
+           募集数（募集数N枚／募集中）を記録する。販売側と同じ
+           カードラボ系列の実買取価格で、PRICE BASE の買取目安と
+           併記する (2026-12-06 社長判断で両方収集)。
   - clabo: カードラボ販売価格一覧 (num=120, 全ページ) を直接取得。
            シングルカードに加え、未開封BOX・デッキも別枠 (boxes) で
            抽出する。取得は素のUA "Mozilla/5.0"・ページ間隔7秒が
@@ -38,6 +43,7 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 
 PRICEBASE_URL = "https://price-base.com/useful/lovelive-kaitorilist"
 CLABO_LIST = "https://www.c-labo-online.jp/product-list/2994/0/normal"
+KAITORI_LIST = "https://www.c-labo-kaitori.jp/product-list/866"
 
 RARITIES = {
     "N", "R", "R+", "L", "L+", "P", "P+", "PE", "PE+", "SEC", "SECE",
@@ -129,11 +135,14 @@ def parse_pricebase(page_html):
                 pm = re.search(r"[\d,]+", ptxt)
                 if pm:
                     price = int(pm.group(0).replace(",", ""))
+            img_m = re.search(r'<img[^>]*src="([^"]+)"', li)
             rows.append({
                 "code": code, "name": name,
                 "rarity": rarity or rarity_label,
                 "series": series, "product": product,
                 "pack": pack, "price": price, "stock": None,
+                "image_url": html_mod.unescape(img_m.group(1))
+                if img_m else None,
             })
     return rows
 
@@ -176,13 +185,70 @@ def parse_clabo_text(text):
     return rows
 
 
+def parse_kaitori_text(text):
+    """カードラボ買取の一覧テキストを行に分解する。
+
+    形式は販売側と同型：【ラブカ】名前【レアリティ】型番 価格円 (税込)
+    の後ろのステータスが「募集数N枚」(残り募集数) または「募集中」
+    (数指定なし)。stock は募集数N枚→N、募集中→None とする。
+    """
+    rows = []
+    for line in text.splitlines():
+        if "【ラブカ】" not in line:
+            continue
+        m = re.search(
+            r"【ラブカ】(.+?)【([^】]+)】\s*([A-Za-z0-9!+\-]+)\s+"
+            r"([\d,]+)円\s*\(税込\)\s*(?:募集数(\d+)枚?|募集中)", line)
+        if not m:
+            continue
+        name = m.group(1)
+        rarity_label = m.group(2)
+        raw_code = m.group(3)
+        price_s = m.group(4)
+        if any(k in name for k in CLABO_EXCLUDE):
+            continue
+        parsed = parse_code(raw_code)
+        if not parsed:
+            continue
+        code, series, product, rarity = parsed
+        pack_m = re.search(
+            r"収録タイトル[:：]\s*(.+?)(?:\s+ご注文|\s+商品状態|$)", line)
+        pack = pack_m.group(1).strip() if pack_m else ""
+        rows.append({
+            "code": code, "name": name.strip(),
+            "rarity": rarity or rarity_label.strip(),
+            "series": series, "product": product,
+            "pack": pack, "price": int(price_s.replace(",", "")),
+            "stock": int(m.group(5)) if m.group(5) else None,
+        })
+    return rows
+
+
 IMG_RE = re.compile(r'class="global_photo[^"]*"[^>]*data-src="([^"]+)"')
+
+
+SOLD_OUT_HEX = "534f4c44204f5554"  # "SOLD OUT" を hex 化したもの
+
+
+def normalize_image_url(url):
+    """売り切れ商品の画像URLから SOLD OUT スタンプ指定を取り除く。
+
+    カードラボ系の画像URLは、パス中の hex 部が
+    [ファイル名, サイズ, オーバーレイ文, モード...] という
+    NUL 区切りの画像処理指定になっていて、売り切れだとオーバーレイ文に
+    "SOLD OUT" が入り、スタンプ入りの画像が返る。在庫ありは同位置が
+    空なので、hex から "SOLD OUT" の部分だけを除けばクリーンな
+    画像のURLになる (実在確認済み 2026-12-06)。
+    """
+    if not url:
+        return url
+    return url.replace(SOLD_OUT_HEX, "")
 
 
 def extract_image_url(block):
     """商品ブロック内の商品画像URL（遅延読込用 data-src）を返す。"""
     m = IMG_RE.search(block)
-    return html_mod.unescape(m.group(1)) if m else None
+    return normalize_image_url(html_mod.unescape(m.group(1))) if m else None
 
 
 def parse_clabo_html(page_html):
@@ -206,6 +272,30 @@ def parse_clabo_html(page_html):
                 for r in parse_clabo_text(text):
                     images.setdefault(r["code"], img)
     rows = parse_clabo_text("\n".join(lines))
+    for r in rows:
+        if r["code"] in images:
+            r["image_url"] = images[r["code"]]
+    return rows
+
+
+def parse_kaitori_html(page_html):
+    # 買取側も販売側と同じEC基盤で、ブロック構造・画像の付け方は同一。
+    lines = []
+    images = {}
+    for block in re.split(r'<li class="list_item_cell', page_html)[1:]:
+        text = re.sub(r"<(script|style)[^>]*>.*?</\1>", "", block,
+                      flags=re.S)
+        text = re.sub(r"<[^>]+>", " ", text)
+        text = html_mod.unescape(text)
+        text = re.sub(r"\s+", " ", text).strip()
+        text = text.replace(" 円", "円")
+        if "【ラブカ】" in text:
+            lines.append(text)
+            img = extract_image_url(block)
+            if img:
+                for r in parse_kaitori_text(text):
+                    images.setdefault(r["code"], img)
+    rows = parse_kaitori_text("\n".join(lines))
     for r in rows:
         if r["code"] in images:
             r["image_url"] = images[r["code"]]
@@ -284,40 +374,105 @@ class ClaboBlocked(Exception):
         self.box_rows = box_rows
 
 
-def collect_clabo_direct(today):
-    raw_dir = os.path.join(BASE, "data", "raw", "clabo", today)
+def _clabo_page_key(page_html):
+    rows = parse_clabo_html(page_html)
+    if rows:
+        return rows[0]["code"]
+    boxes = parse_clabo_boxes_html(page_html)
+    return boxes[0]["code"] if boxes else None
+
+
+def _kaitori_page_key(page_html):
+    rows = parse_kaitori_html(page_html)
+    return rows[0]["code"] if rows else None
+
+
+def iter_list_pages(url_base, raw_dir, has_content=None, page_key=None):
+    """一覧の全ページを (ページ番号, HTML) で順に yield する。
+
+    ページ数は総件数表示に依存しない（2026-12-06 の事故対策：
+    総件数パースが表示件数セレクタの「60件」にマッチし total=60→
+    1ページだけ取得して在庫変化63件を取りこぼした）。
+    1ページ目のページネーションリンク (page=N) の最大値を上限とし、
+    リンクが無い場合は「1ページ目と同一内容（巻き戻し）」または
+    has_content が False を返すページで止める。
+    取得したHTMLは raw_dir に page-NN.html として保存する。
+    HTTPエラー時は ClaboBlocked(行なし) を送出する。
+    """
     os.makedirs(raw_dir, exist_ok=True)
-    rows, box_rows = [], []
     try:
-        first = fetch_curl(CLABO_LIST + "?num=120&page=1")
+        first = fetch_curl(url_base + "?num=120&page=1")
     except urllib.error.HTTPError as e:
-        raise ClaboBlocked(1, e.code, e.reason, rows, box_rows)
+        raise ClaboBlocked(1, e.code, e.reason, [], [])
     with open(os.path.join(raw_dir, "page-01.html"), "w",
               encoding="utf-8") as f:
         f.write(first)
-    total_m = re.search(r"([\d,]+)\s*件", first)
-    total = int(total_m.group(1).replace(",", "")) if total_m else 0
-    pages = max(1, (total + 119) // 120)
-    rows = parse_clabo_html(first)
-    box_rows = parse_clabo_boxes_html(first)
-    print("clabo: page 1/%d rows=%d boxes=%d total=%d"
-          % (pages, len(rows), len(box_rows), total), flush=True)
-    for p in range(2, pages + 1):
+    yield 1, first
+    # ページャの href は & が &amp; にエスケープされるため [?&;] で受ける
+    page_nums = [int(x) for x in
+                 re.findall(r'href="[^"]*[?&;]page=(\d+)', first)]
+    max_page = max(page_nums) if page_nums else None
+    first_key = page_key(first) if page_key is not None else None
+    p = 2
+    while p <= 80:  # ハードキャップ（巻き戻し検出が効かない場合の保険）
+        if max_page is not None and p > max_page:
+            break
         time.sleep(7)  # 実証済みの間隔。詰めると403になる
         try:
-            page_html = fetch_curl(CLABO_LIST + "?num=120&page=" + str(p))
+            page_html = fetch_curl(url_base + "?num=120&page=" + str(p))
         except urllib.error.HTTPError as e:
-            raise ClaboBlocked(p, e.code, e.reason, rows, box_rows)
+            raise ClaboBlocked(p, e.code, e.reason, [], [])
+        if page_html == first:
+            break  # 範囲外ページは1ページ目に巻き戻る
+        if first_key is not None and page_key(page_html) == first_key:
+            break  # 埋め込み時刻だけが違う巻き戻しページも先頭コードで検出
+        if has_content is not None and not has_content(page_html):
+            break  # 商品が無いページに到達
         with open(os.path.join(raw_dir, "page-%02d.html" % p), "w",
                   encoding="utf-8") as f:
             f.write(page_html)
-        page_rows = parse_clabo_html(page_html)
-        rows += page_rows
-        box_rows += parse_clabo_boxes_html(page_html)
-        print("clabo: page %d/%d rows=+%d cum=%d boxes=%d"
-              % (p, pages, len(page_rows), len(rows), len(box_rows)),
-              flush=True)
-    return rows, box_rows, total
+        yield p, page_html
+        p += 1
+
+
+def collect_clabo_direct(today):
+    raw_dir = os.path.join(BASE, "data", "raw", "clabo", today)
+    rows, box_rows = [], []
+    pages = 0
+    try:
+        for p, page_html in iter_list_pages(
+                CLABO_LIST, raw_dir,
+                has_content=lambda h: bool(parse_clabo_html(h)
+                                           or parse_clabo_boxes_html(h)),
+                page_key=_clabo_page_key):
+            page_rows = parse_clabo_html(page_html)
+            page_boxes = parse_clabo_boxes_html(page_html)
+            rows += page_rows
+            box_rows += page_boxes
+            pages = p
+            print("clabo: page %d rows=+%d cum=%d boxes=%d"
+                  % (p, len(page_rows), len(rows), len(box_rows)),
+                  flush=True)
+    except ClaboBlocked as e:
+        raise ClaboBlocked(e.page, e.code, e.reason, rows, box_rows)
+    return rows, box_rows, pages
+
+
+def collect_kaitori_direct(today):
+    raw_dir = os.path.join(BASE, "data", "raw", "kaitori", today)
+    rows = []
+    try:
+        for p, page_html in iter_list_pages(
+                KAITORI_LIST, raw_dir,
+                has_content=lambda h: bool(parse_kaitori_html(h)),
+                page_key=_kaitori_page_key):
+            page_rows = parse_kaitori_html(page_html)
+            rows += page_rows
+            print("kaitori: page %d rows=+%d cum=%d"
+                  % (p, len(page_rows), len(rows)), flush=True)
+    except ClaboBlocked as e:
+        raise ClaboBlocked(e.page, e.code, e.reason, rows, [])
+    return rows
 
 
 def collect_clabo_from_dir(d):
@@ -387,6 +542,21 @@ def migrate(conn):
     conn.commit()
 
 
+def runs_note(conn, source, today, fetched, unique):
+    """runs.note を組み立てる。fetched が前回 (前日まで) の半分未満に
+    激減していたら警告を残す（2026-12-06 の1ページだけ取得事故の
+    再発検知。警告は stderr にも出す）。"""
+    note = "unique=" + str(unique)
+    prev = conn.execute(
+        "SELECT fetched FROM runs WHERE source = ? AND date < ? "
+        "ORDER BY date DESC LIMIT 1", (source, today)).fetchone()
+    if prev and prev[0] and fetched < prev[0] * 0.5:
+        note += " WARN_FETCHED_DROP prev=%d" % prev[0]
+        print("WARNING: %s fetched dropped sharply: prev=%d now=%d"
+              % (source, prev[0], fetched), file=sys.stderr)
+    return note
+
+
 def store(conn, rows, source, today):
     by_code = {}
     for r in rows:
@@ -414,7 +584,11 @@ def store(conn, rows, source, today):
                  pack = CASE WHEN excluded.pack != '' THEN excluded.pack
                              ELSE cards.pack END,
                  last_seen = excluded.last_seen,
-                 image_url = COALESCE(excluded.image_url, cards.image_url)""",
+                 image_url = CASE
+                   WHEN cards.image_url LIKE '%534f4c44204f5554%'
+                     THEN COALESCE(excluded.image_url, cards.image_url)
+                   ELSE COALESCE(cards.image_url, excluded.image_url)
+                 END""",
             (r["code"], r["name"], r["rarity"], r["series"], r["product"],
              r["pack"], today, today, r.get("image_url")))
         if r["price"] is None:
@@ -437,7 +611,8 @@ def store(conn, rows, source, today):
              fetched = excluded.fetched,
              stored = MAX(runs.stored, excluded.stored),
              note = excluded.note""",
-        (today, source, len(rows), stored, "unique=" + str(len(by_code))))
+        (today, source, len(rows), stored,
+         runs_note(conn, source, today, len(rows), len(by_code))))
     conn.commit()
     return len(by_code), stored
 
@@ -459,7 +634,11 @@ def store_boxes(conn, rows, today):
                ON CONFLICT(code) DO UPDATE SET
                  name = excluded.name, kind = excluded.kind,
                  last_seen = excluded.last_seen,
-                 image_url = COALESCE(excluded.image_url, boxes.image_url)""",
+                 image_url = CASE
+                   WHEN boxes.image_url LIKE '%534f4c44204f5554%'
+                     THEN COALESCE(excluded.image_url, boxes.image_url)
+                   ELSE COALESCE(boxes.image_url, excluded.image_url)
+                 END""",
             (r["code"], r["name"], r["kind"], today, today,
              r.get("image_url")))
         prev = conn.execute(
@@ -481,14 +660,15 @@ def store_boxes(conn, rows, today):
              fetched = excluded.fetched,
              stored = MAX(runs.stored, excluded.stored),
              note = excluded.note""",
-        (today, len(rows), stored, "unique=" + str(len(by_code))))
+        (today, len(rows), stored,
+         runs_note(conn, "clabo-box", today, len(rows), len(by_code))))
     conn.commit()
     return len(by_code), stored
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("source", choices=["pricebase", "clabo", "all"])
+    ap.add_argument("source", choices=["pricebase", "kaitori", "clabo", "all"])
     ap.add_argument("--clabo-from-dir", default=None)
     ap.add_argument("--date", default=None)
     args = ap.parse_args()
@@ -510,14 +690,40 @@ def main():
         except Exception as e:
             print("pricebase: FAILED %s" % e, file=sys.stderr)
             failed.append("pricebase")
+    if args.source in ("kaitori", "all"):
+        try:
+            rows = collect_kaitori_direct(today)
+            uniq, stored = store(conn, rows, "kaitori", today)
+            print("kaitori: fetched=%d unique=%d stored=%d"
+                  % (len(rows), uniq, stored))
+        except ClaboBlocked as e:
+            uniq, stored = (0, 0)
+            if e.rows:
+                uniq, stored = store(conn, e.rows, "kaitori", today)
+            conn.execute(
+                """INSERT OR REPLACE INTO runs
+                   (date, source, fetched, stored, note)
+                   VALUES (?, 'kaitori', ?, ?, ?)""",
+                (today, len(e.rows), stored,
+                 "BLOCKED HTTP %d %s at page %d unique=%d"
+                 % (e.code, e.reason, e.page, uniq)))
+            conn.commit()
+            print("kaitori: BLOCKED HTTP %d %s at page %d "
+                  "(fetched=%d unique=%d stored=%d)"
+                  % (e.code, e.reason, e.page, len(e.rows), uniq, stored),
+                  file=sys.stderr)
+            failed.append("kaitori")
+        except Exception as e:
+            print("kaitori: FAILED %s" % e, file=sys.stderr)
+            failed.append("kaitori")
     if args.source in ("clabo", "all"):
         try:
             if args.clabo_from_dir:
                 rows, box_rows = collect_clabo_from_dir(args.clabo_from_dir)
                 note = "from-dir " + args.clabo_from_dir
             else:
-                rows, box_rows, total = collect_clabo_direct(today)
-                note = "direct total=%d" % total
+                rows, box_rows, pages = collect_clabo_direct(today)
+                note = "direct pages=%d" % pages
             uniq, stored = store(conn, rows, "clabo", today)
             print("clabo: fetched=%d unique=%d stored=%d (%s)"
                   % (len(rows), uniq, stored, note))
