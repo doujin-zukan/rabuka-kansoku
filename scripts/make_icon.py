@@ -1,24 +1,26 @@
 #!/usr/bin/env python3
 """ラブカ買取＆販売価格観測所 サイトアイコンの生成スクリプト。
 
-モチーフ: 近江彼方の立ち絵（社長がアップロードした素材）から
-顔中心のバストアップを切り抜いたもの。ホーム画面アイコンで
-誰か分かることが最優先の構図。
+モチーフ: AI生成の近江彼方イラスト（社長承認済み、2026-12-06 差し替え）。
+正方形・クリーム背景・バストアップの生成画像をそのまま活かし、
+背景色は一切置換しない。
 
 手順:
-  1. 素材（白背景の全身立ち絵）から、端に接した白背景だけを
-     フラッドフィルで判定し、テーマ色のクリーム地 #f1ead9 に置換する。
-  2. 通常版は顔中心の正方形クロップ（バストアップ）。
-     maskable 版は少し引いたクロップで、顔がセーフゾーン
-     （中央 80%）に収まるようにする。
+  1. 生成画像（1600x1600、丸角フレーム付き）から、角の白地が
+     入らない範囲でクロップする。通常版は顔中心のバストアップ、
+     maskable 版は少し引いた構図で顔がセーフゾーン（中央 80%）
+     に収まるようにする。
+  2. クロップ端に白ピクセルが残った場合は、素材自身の背景色
+     （画像上部から実測したクリーム色）で埋めて地を連続させる。
+     これは背景の置換ではなく、素材の地の延長である。
   3. 角丸マスクは OS 側が付けるので、画像は正方形いっぱいに描く。
 
 出力: assets/icon/ に base64 形式 (*.b64) で置く。
 リポジトリはテキスト転送のみのため、バイナリは card-img と同じ
 .b64 方式で同梱し、generate_site.mjs が dist ルートへ復元する。
+生成画像の原本も icon-ai/kanata-icon-source.webp.b64 として
+.b64 形式で保管し、このスクリプト単体で再現できるようにする。
 再生成: python3 scripts/make_icon.py
-素材の置き場所: ~/workspace/user/files/1000009493_8_093q.png
-（ワークスペース外の場合は環境変数 KANATA_SRC で指定する）
 """
 import base64
 import io
@@ -30,55 +32,71 @@ from PIL import Image
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT_DIR = os.path.join(BASE, "assets", "icon")
+SRC_DIR = os.path.join(BASE, "icon-ai")
+SRC_WEBP = os.path.join(
+    SRC_DIR,
+    "media-generation-rabuka-kanata-icon-0-"
+    "6be4ea8e-9f2c-412f-a4d9-62ca60bd2ca5.webp")
+SRC_B64 = os.path.join(SRC_DIR, "kanata-icon-source.webp.b64")
 
-SRC = os.environ.get(
-    "KANATA_SRC",
-    os.path.expanduser("~/workspace/user/files/1000009493_8_093q.png"))
-
-BG = (241, 234, 217)  # クリーム地 #f1ead9（サイトのテーマ系統）
-
-# クロップ範囲（素材 1800x1720 座標）。顔中心はおよそ (900, 470)。
-CROP_NORMAL = (470, 170, 1330, 1030)    # 860x860 バストアップ
-CROP_MASKABLE = (395, 95, 1405, 1105)   # 1010x1010 少し引いた構図
+# クロップ範囲（素材 1600x1600 座標）。顔中心はおよそ (800, 570)。
+# 丸角フレームの角（白地）は上端から約 80px 以内の角部にのみ存在する
+# ため、各辺 90px 以上内側に取るか、角がクリーム地内にある範囲にする。
+CROP_NORMAL = (290, 90, 1290, 1090)     # 1000x1000 顔中心バストアップ
+CROP_MASKABLE = (180, 20, 1420, 1260)    # 1240x1240 少し引いた構図
 
 L = 1024  # 論理サイズ
 
 
-def replace_background(im):
-    """端に接した近白ピクセルだけを背景とみなし、BG 色に置換する。
+def load_source():
+    if os.path.exists(SRC_WEBP):
+        return Image.open(SRC_WEBP).convert("RGB")
+    with open(SRC_B64) as f:
+        raw = base64.decodebytes(f.read().encode("ascii"))
+    return Image.open(io.BytesIO(raw)).convert("RGB")
 
-    キャラ内部の白（目のハイライト等）は輪郭線で囲まれて端に
-    つながっていないため、フラッドフィルでは届かず保持される。
+
+def sample_bg(im):
+    """素材自身の背景クリーム色を上部中央から実測する。"""
+    return im.getpixel((im.width // 2, 40))
+
+
+def extend_bg(im, bg):
+    """クロップの端に接した近白ピクセルだけを、素材の背景色で埋める。
+
+    丸角フレーム外の白地がクロップ角に残った場合に、地を連続させる
+    ための処理。キャラ内部の白（シャツ等）は端に接していないため
+    フラッドフィルでは届かず保持される。
     """
     a = np.asarray(im).astype(int)
-    near_white = (a[:, :, 0] > 240) & (a[:, :, 1] > 240) & (a[:, :, 2] > 240)
+    near_white = (a[:, :, 0] > 248) & (a[:, :, 1] > 248) & (a[:, :, 2] > 248)
     h, w = near_white.shape
-    bg_mask = np.zeros((h, w), dtype=bool)
+    mask = np.zeros((h, w), dtype=bool)
     dq = deque()
     for x in range(w):
         for y in (0, h - 1):
-            if near_white[y, x] and not bg_mask[y, x]:
-                bg_mask[y, x] = True
+            if near_white[y, x] and not mask[y, x]:
+                mask[y, x] = True
                 dq.append((y, x))
     for y in range(h):
         for x in (0, w - 1):
-            if near_white[y, x] and not bg_mask[y, x]:
-                bg_mask[y, x] = True
+            if near_white[y, x] and not mask[y, x]:
+                mask[y, x] = True
                 dq.append((y, x))
     while dq:
         y, x = dq.popleft()
         for ny, nx in ((y - 1, x), (y + 1, x), (y, x - 1), (y, x + 1)):
             if 0 <= ny < h and 0 <= nx < w and near_white[ny, nx] \
-                    and not bg_mask[ny, nx]:
-                bg_mask[ny, nx] = True
+                    and not mask[ny, nx]:
+                mask[ny, nx] = True
                 dq.append((ny, nx))
     out = a.copy()
-    out[bg_mask] = BG
+    out[mask] = bg
     return Image.fromarray(out.astype(np.uint8))
 
 
-def render(src_im, crop):
-    return src_im.crop(crop).resize((L, L), Image.LANCZOS)
+def render(src_im, crop, bg):
+    return extend_bg(src_im.crop(crop), bg).resize((L, L), Image.LANCZOS)
 
 
 def save_b64(img, name, size=None, fmt="PNG"):
@@ -94,11 +112,12 @@ def save_b64(img, name, size=None, fmt="PNG"):
 
 def main():
     os.makedirs(OUT_DIR, exist_ok=True)
-    src = Image.open(SRC).convert("RGB")
-    src = replace_background(src)
+    src = load_source()
+    bg = sample_bg(src)
+    print(f"sampled background: {bg}")
 
-    normal = render(src, CROP_NORMAL)
-    maskable = render(src, CROP_MASKABLE)
+    normal = render(src, CROP_NORMAL, bg)
+    maskable = render(src, CROP_MASKABLE, bg)
 
     # プレビュー (リポジトリには入れない作業用)
     preview = "/tmp/rabuka-icon-preview.png"

@@ -182,8 +182,36 @@ for (const c of byCode.values()) {
 }
 const pubs = [...byCode.values()].filter((c) => c.isPublic);
 
+// BOX・デッキの定価（メーカー希望小売価格・税込）は静的データで持つ。
+// 収集（collect.py）の対象外なので日次収集で消えることはない。
+// 出典・確認日は box_list_prices.json 内に記録。未確認の商品は載せない。
+const BOX_LIST_PRICES = (() => {
+  try {
+    const j = JSON.parse(fs.readFileSync(
+      path.join(BASE, "scripts", "box_list_prices.json"), "utf8"));
+    return j.prices || {};
+  } catch { return {}; }
+})();
+
+// ラブカ関連商品（楽天アフィリエイト）の静的厳選リスト。
+// 日次収集には組み込まない。価格は調査時点の楽天市場の表示価格。
+const RAKUTEN_GOODS = (() => {
+  try {
+    return JSON.parse(fs.readFileSync(
+      path.join(BASE, "scripts", "rakuten_goods.json"), "utf8"));
+  } catch { return { items: [] }; }
+})();
+const aflLink = (itemUrl) => {
+  const id4 = RAKUTEN_GOODS.affiliate?.id4;
+  if (!id4) return itemUrl;
+  return "https://hb.afl.rakuten.co.jp/ichiba/" + id4 +
+    "/?pc=" + encodeURIComponent(itemUrl) + "&link_type=hybrid_url";
+};
+const goodsHtml = (g) => `<div class="card goods"><a href="${aflLink(g.url)}" target="_blank" rel="sponsored nofollow noopener"><img class="goods-img" src="${esc(g.img)}" alt="${esc(g.name)}" width="150" height="150" loading="lazy"><div class="name">${esc(g.name)}</div><div class="price-row"><span class="price">${yen(g.price)}</span></div><div class="muted">${esc(g.shop)}</div></a></div>`;
+
 const boxes = [...boxesByCode.values()].map((b) => ({
   ...b,
+  listPrice: BOX_LIST_PRICES[b.code] ?? null,
   cur: latest(b.hist),
   chg1: changePct(b.hist, 1),
   chg7: changePct(b.hist, 7),
@@ -288,6 +316,16 @@ h2::before{content:"";width:5px;height:20px;background:#f59e0b;border-radius:3px
 .stat .num{font-size:24px;font-weight:800;color:#b45309;line-height:1.2}
 .stat .label{font-size:12px;color:#78716c}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(248px,1fr));gap:12px}
+.hscroll{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;scroll-padding:0 16px;margin:0 -16px;padding:2px 16px 10px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.hscroll::-webkit-scrollbar{display:none}
+.hscroll>.card{flex:none;scroll-snap-align:start}
+.hscroll-cards>.card{width:min(232px,60vw)}
+.hscroll-packs>.card{width:min(190px,52vw)}
+.hscroll-goods>.card{width:min(168px,44vw)}
+.goods a{text-decoration:none;color:inherit}
+.goods-img{width:100%;height:auto;aspect-ratio:1;object-fit:contain;border-radius:6px;background:#fff}
+.goods .name{font-size:.82rem;line-height:1.35;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.more-link{margin-left:auto;font-size:13px;font-weight:600;white-space:nowrap}
 .card{background:#fff;border:1px solid #ece5d8;border-radius:12px;padding:14px 16px;box-shadow:0 1px 3px rgba(60,45,10,.05)}
 .card .name{font-weight:700;font-size:15px;line-height:1.45}
 .card .code{font-size:11px;color:#a8a29e;font-family:monospace}
@@ -417,7 +455,7 @@ function layout({ title, desc, path: p, body, active = "", mode = "card",
 <meta property="og:title" content="${esc(fullTitle)}">
 <meta property="og:description" content="${esc(desc)}">
 <meta property="og:type" content="website">
-<link rel="stylesheet" href="/style.css?v=20261206-2">
+<link rel="stylesheet" href="/style.css?v=20261206-3">
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="icon" type="image/png" href="/favicon.png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -437,6 +475,7 @@ ${ADSENSE_SLOT_HTML ? `<div class="ad-slot">${ADSENSE_SLOT_HTML}</div>\n` : ""}$
 <nav><a href="/about/">このサイトについて</a><a href="/chart-index/about/">指数の説明</a><a href="/privacy/">プライバシーポリシー</a><a href="/contact/">お問い合わせ</a></nav>
 <p>価格データ出典：販売価格は<a href="https://www.c-labo-online.jp/" rel="nofollow">カードラボ</a>、買取目安は<a href="https://price-base.com/useful/lovelive-kaitorilist" rel="nofollow">PRICE BASE</a>、買取価格は<a href="https://www.c-labo-kaitori.jp/" rel="nofollow">カードラボ買取</a>の公開価格を記録したものです。価格は記録時点のもので、現在の価格・在庫を保証しません。</p>
 <p>${SITE}は個人運営の非公式サイトです。ラブライブ！シリーズおよびカードゲームの権利者とは関係ありません。カード画像は出典元（カードラボ）の商品画像を参照表示しています。一部のカードについては、出典元に表面画像が無いため、公式カードリスト（ラブライブ！シリーズ オフィシャルカードゲーム公式サイト）の画像を当サイトのサーバーから配信しています。</p>
+<p>お問い合わせ：<a href="mailto:a84@muse.ai">a84@muse.ai</a></p>
 </div></footer>
 <nav class="bottom-nav">${nav.bottom}</nav>
 <script src="/assets/app.js?v=20261206-2"></script>
@@ -513,6 +552,7 @@ function boxHtml(b, rank = null) {
 <span class="chip rarity">${esc(b.kind)}</span>
 </div></div>
 <div class="price-row"><span>販売価格</span><span><b>${b.cur ? yen(b.cur.price) : "—"}</b> ${chgBadge(b.chg1)}</span></div>
+${b.listPrice ? `<div class="price-row"><span>定価</span><b>${yen(b.listPrice)}</b></div>` : ""}
 <div class="price-row"><span>在庫</span><b>${b.cur?.stock == null ? "受付中" : b.cur.stock + "個"}</b></div>
 ${sparkline(b.hist)}
 </div>`;
@@ -633,20 +673,24 @@ ${fallers.length
     ? `<div class="cards">${fallers.map((c, i) => cardHtml(c, i + 1)).join("")}</div>`
     : `<div class="panel muted">観測${recordDays}日目のため、変動ランキングは価格の変化が記録され次第表示します。</div>`}
 
-<h2>新着収録カード</h2>
-<div class="cards">${newest.map((c) => cardHtml(c)).join("")}</div>
+<h2>新着収録カード<a class="more-link" href="/all-card/">もっと見る</a></h2>
+<div class="hscroll hscroll-cards">${newest.map((c) => cardHtml(c)).join("")}</div>
 
 <h2>未開封BOX・デッキの相場</h2>
 <div class="cards">${boxes.slice(0, 6).map((b, i) => boxHtml(b, i + 1)).join("")}</div>
 <p><a href="/box/">BOX一覧を見る →</a>　<a href="/box/chart-index/">BOX指数 →</a></p>
 
 <h2>弾から探す</h2>
-<div class="cards">${packList.map((p) =>
+<div class="hscroll hscroll-packs">${packList.map((p) =>
   `<div class="card"><div class="name"><a href="/pack/${p.key}/">${esc(p.name)}</a></div><div class="muted">${p.members.length}種収録</div></div>`).join("")}</div>
 
 <h2>レアリティから探す</h2>
 <p>${rarityList.map(([r, ms]) =>
-  `<a class="chip rarity" href="/rarity/${slug(r)}/">${esc(r)}（${ms.length}）</a>`).join(" ")}</p>`,
+  `<a class="chip rarity" href="/rarity/${slug(r)}/">${esc(r)}（${ms.length}）</a>`).join(" ")}</p>
+
+<h2>ラブカ関連商品</h2>
+<div class="hscroll hscroll-goods">${(RAKUTEN_GOODS.items || []).map((g) => goodsHtml(g)).join("")}</div>
+<p class="muted">PR：楽天市場へのリンク（アフィリエイト）を含みます。価格は${RAKUTEN_GOODS.checked_date || ""}時点の表示価格です。</p>`,
   { active: "home" });
 
 // ---------- カード一覧 ----------
@@ -842,7 +886,9 @@ for (const b of boxes) {
 <div class="price-row"><span>最高</span><b>${prices.length ? yen(Math.max(...prices)) : "—"}</b></div>
 <div class="price-row"><span>日数加重平均</span><b>${yen(weightedAvg(hist))}</b></div>
 <div class="price-row"><span>7日変動</span><span>${chgBadge(b.chg7) || "—"}</span></div>
-<div class="price-row"><span>30日変動</span><span>${chgBadge(b.chg30) || "—"}</span></div></div>
+<div class="price-row"><span>30日変動</span><span>${chgBadge(b.chg30) || "—"}</span></div>${b.listPrice ? `
+<div class="price-row"><span>定価（メーカー希望小売価格）</span><b>${yen(b.listPrice)}（税込）</b></div>
+<div class="price-row"><span>定価比</span><span>${chgBadge(b.cur ? (b.cur.price / b.listPrice - 1) * 100 : null) || "—"}</span></div>` : ""}</div>
 </div>
 <p style="margin-top:14px"><button class="btn ghost" type="button" data-mylist="${esc(b.code)}">☆ マイリストに追加</button>
 <a class="btn ghost" href="/box/">BOX一覧へ</a></p>
@@ -1200,6 +1246,7 @@ page("contact/index.html", "/contact/", "お問い合わせ",
   `${SITE}へのお問い合わせ。`,
   `<h1>お問い合わせ</h1>
 <p>当サイトは個人運営のため、専用のお問い合わせフォームは設置していません。</p>
+<p>お問い合わせ：<a href="mailto:a84@muse.ai">a84@muse.ai</a></p>
 <p>価格データの誤り・掲載内容に関するご指摘は、出典元の価格と照合のうえ、次回以降の記録で修正します。価格は1日1回の記録のため、店舗の現在価格と異なる場合があります。あらかじめご了承ください。</p>
 <p>権利者様からの掲載に関するご連絡がありましたら、内容を確認のうえ速やかに対応いたします。</p>
 <p><a href="/about/">このサイトについて</a>／<a href="/">トップへ戻る</a></p>`);
