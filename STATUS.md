@@ -447,3 +447,12 @@
 - 原因：.thumb-l（80×113）等の CSS 規則は style.css に存在し配信内容も同一だったが、端末側で古い style.css がキャッシュされていると外部 CSS の制約が効かず、img が自然サイズで出ていた（買取側の 240px 縮小版だけが「正しい大きさ」に見えていた）。サイズ制約が外部 CSS のみに依存していること自体が弱点だった
 - 修正（scripts/generate_site.mjs）：全てのサムネイル img に、そのクラス規定サイズの width/height 属性＋インライン style（width/height/object-fit:cover）を直接付与。対象は thumbHtml（サーバー描画）とクライアント描画テンプレート4箇所（カード一覧・比較チップ・比較表・マイリスト）。サイズは現行 CSS と同一（thumb-l 80×113／thumb 54×76／thumb-s 32×45／thumb-xs 20×28）で、同一リスト内は全て同サイズに固定される。プレースホルダ span にも同サイズのインライン style を付与。あわせて style.css／app.js／cards-data.js の参照に版数クエリ（?v=20261206-2）を付け、端末キャッシュの更新を促す
 - 検証（ローカル再生成）：トップ高額ランキング12件全て 80×113＋object-fit 指定、dist 全体の thumb 系 img 2,033 件でサイズ指定なし 0件、check_thumbnails.py は不一致 0件・買取参照 0件のまま
+
+## サイトアイコン追加（2026-12-06、社長指摘）
+
+- 経緯：社長のスマホのホーム画面で、本家ブログにはキャラアイコンがあるのにラブカのショートカットは汎用の「K」アイコンのままだった
+- デザイン：外部素材・AI生成画像は使わず、scripts/make_icon.py で PIL 描画した自作図形。オレンジのグラデーション（#fbbf24→#f59e0b→#d97706）の地に、少し傾けたクリーム色（#fffbeb）のトレーディングカードの輪郭＋上部にオレンジの帯＋濃いオレンジ（#b45309）の右肩上がりチャート線（矢印付き）。48px でもカード＋上昇線として判別できることを確認
+- ファイル構成：リポジトリには card-img と同じ base64 方式で assets/icon/ に同梱（favicon.ico／favicon.png／apple-touch-icon.png／icon-192.png／icon-512.png／icon-maskable-512.png の6点）。generate_site.mjs が dist ルートへ復元し、site.webmanifest も生成する（name=ラブカ買取＆販売価格観測所、short_name=ラブカ観測所、theme_color #f59e0b、maskable 512 を含む）
+- head 追加：layout の全ページ共通 head に favicon（ico/png）・apple-touch-icon・manifest の link と theme-color メタを追加。旧検索URLのリダイレクトスタブ（/search/）にも favicon 分を入れた
+- 検証（ローカル再生成 915 ページ）：HTML 917 ファイル全てにアイコンタグあり、dist ルートに7ファイル（アイコン6＋manifest）出力、ICO は 16/32/48 マルチサイズ、PNG 各サイズ実寸一致を確認
+- 反映：公開反映は次回 Actions 実行（dispatch または定期 04:30）。ホーム画面ショートカットは端末側で作り直すと新しいアイコンになる
