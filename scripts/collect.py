@@ -15,6 +15,12 @@
            Chrome完全UA+Accept系ヘッダや urllib は403になった。
            --clabo-from-dir で別経路取得したHTMLファイル群の
            取り込みも可能。
+  - furima: Yahoo!フリマ (paypayfleamarket.yahoo.co.jp) の出品中
+           価格の統計（平均・中央値・出品数）。対象は公開カードの
+           うち現在価格10,000円以上のもの（根拠は STATUS.md）。
+           既存収集とは独立したステップで、失敗しても他ソースの
+           収集・生成は止まらない。方式はアイカツ観測所の実証済み
+           実装が土台（検索ページ埋め込みJSONの抽出）。
 
 価格記録は「変化した日だけ記録」方式。同一 (code, source) で
 (price, stock) が前回記録と同一なら新規行を作らない。
@@ -31,11 +37,13 @@ import html as html_mod
 import os
 import re
 import sqlite3
+import statistics
 import sys
 import time
 import unicodedata
 import urllib.request
 import urllib.error
+import urllib.parse
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DB_PATH = os.path.join(BASE, "data", "kansoku.db")
@@ -45,6 +53,23 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 PRICEBASE_URL = "https://price-base.com/useful/lovelive-kaitorilist"
 CLABO_LIST = "https://www.c-labo-online.jp/product-list/2994/0/normal"
 KAITORI_LIST = "https://www.c-labo-kaitori.jp/product-list/866"
+FURIMA_SEARCH = "https://paypayfleamarket.yahoo.co.jp/search/"
+
+# フリマ検索のリクエスト間隔（秒）。取得時間は別にかかるため実効は
+# 約10秒/件。アイカツ観測所で4秒間隔だと終盤に429が出た教訓から
+# 6秒以上とし、429時はバックオフして自動リトライする。
+FURIMA_INTERVAL = 6.0
+FURIMA_BACKOFFS = (60, 180, 420)
+# フリマ対象の下限（現在価格）。根拠は STATUS.md の設計記録参照。
+FURIMA_MIN_PRICE = 10000
+# 1回の収集で新規クエリを開始する時間予算（秒）。価格降順に処理
+# するため、超過時は低価格側から欠ける（日次ジョブ60分枠の安全弁）。
+FURIMA_BUDGET_SEC = 2400
+# 生成器 (generate_site.mjs) の PUBLIC_RARITIES と一致させること
+PUBLIC_RARITIES = {
+    "SECS", "SEC+", "SECE", "SECL", "LLE", "SEC", "PE+", "P+", "AR",
+    "PP", "DUO", "SRL", "RE", "CL", "RM",
+}
 
 RARITIES = {
     "N", "R", "R+", "L", "L+", "P", "P+", "PE", "PE+", "SEC", "SECE",
@@ -562,6 +587,14 @@ CREATE TABLE IF NOT EXISTS boxes (
   last_seen TEXT NOT NULL,
   image_url TEXT
 );
+CREATE TABLE IF NOT EXISTS furima_stats (
+  code TEXT NOT NULL,
+  date TEXT NOT NULL,
+  mean INTEGER,
+  median INTEGER,
+  count INTEGER NOT NULL,
+  PRIMARY KEY (code, date)
+);
 CREATE TABLE IF NOT EXISTS runs (
   date TEXT NOT NULL,
   source TEXT NOT NULL,
@@ -758,9 +791,282 @@ def store_boxes(conn, rows, today):
     return len(by_code), stored
 
 
+# ---------- Yahoo!フリマ ----------
+def furima_search(keyword, state):
+    """検索1ページ目（最大100件）の出品 [(id, title, price)]。
+
+    検索結果ページのHTMLに検索APIレスポンスJSONが埋め込まれて
+    いるため、それを抽出する（アイカツ観測所で実証済みの方式）。
+    ヒット0件は HTTP 404 で返るため、出品なしとして [] を返す。
+    429 はバックオフ (60→180→420秒) で最大3回リトライし、
+    それでも駄目なら例外を送出する（呼び出し側でそのクエリを
+    失敗として記録し、収集自体は継続する）。
+    """
+    url = FURIMA_SEARCH + urllib.parse.quote(keyword)
+    attempt = 0
+    while True:
+        req = urllib.request.Request(url, headers={
+            "User-Agent": UA, "Accept-Language": "ja"})
+        try:
+            with urllib.request.urlopen(req, timeout=40) as r:
+                h = r.read().decode("utf-8", errors="ignore")
+            break
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return []
+            if e.code == 429 and attempt < len(FURIMA_BACKOFFS):
+                wait = FURIMA_BACKOFFS[attempt]
+                attempt += 1
+                state["rate_limited"] += 1
+                print("furima: 429 for %r, backoff %ds (retry %d/%d)"
+                      % (keyword, wait, attempt, len(FURIMA_BACKOFFS)),
+                      file=sys.stderr, flush=True)
+                time.sleep(wait)
+                continue
+            raise
+    items = {}
+    for im in re.finditer(
+            r'\{"id":"(z\d+)","title":"((?:[^"\\]|\\.)*)","price":(\d+)', h):
+        title = im.group(2)
+        if "\\u" in title:
+            title = title.encode().decode("unicode_escape", errors="ignore")
+        items[im.group(1)] = (title, int(im.group(3)))
+    return [(i, t, p) for i, (t, p) in items.items()]
+
+
+def furima_search_name(name):
+    """フリマ検索・照合用のカード名。装飾を落とす:
+    「エネルギーカード［澁谷かのん］（ピンク箔押し）」→「澁谷かのん」。
+    末尾の（…）注記と空白も除く。"""
+    m = re.search(r"［([^］]+)］", name)
+    if m:
+        name = m.group(1)
+    else:
+        name = re.sub(r"（[^）]*）\s*$", "", name)
+    return re.sub(r"\s+", "", name)
+
+
+def furima_query(card):
+    """検索クエリは「カード名 弾-番号」（例: 優木せつ菜 bp7-e03）。
+
+    型番フル表記は出品者によって「!」の有無が揺れ、フリマ検索は
+    表記が一致したものしか当たらない（実測: PL!N表記のタイトルは
+    PLINクエリで404、逆も同様）。揺れない部分（弾-番号）で広く
+    拾い、同定は furima_stats_for の型番照合で行う。
+    """
+    parts = card["code"].split("-")
+    frag = (parts[1] + "-" + parts[2]).lower() if len(parts) >= 3 else ""
+    return (furima_search_name(card["name"]) + " " + frag).strip()
+
+
+def _furima_norm(s):
+    """型番照合用の正規化: NFKC＋大文字化し、「!」と空白・
+    ハイフンを除く。日本語文字は区切りとして残る。"""
+    s = unicodedata.normalize("NFKC", s or "").upper().replace("!", "")
+    return re.sub(r"[\s\-‐]+", "", s)
+
+
+_ALNUM_PLUS = set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+")
+
+
+def _furima_contains(text_norm, pat_norm):
+    """正規化済みタイトルに正規化済み型番パターンが含まれ、直後が
+    英数字・「+」でないこと（SEC と SECE、PR と PR+ のような
+    レアリティの前方一致を別カードと誤認しないため）。"""
+    i = text_norm.find(pat_norm)
+    while i != -1:
+        after = text_norm[i + len(pat_norm): i + len(pat_norm) + 1]
+        if after not in _ALNUM_PLUS:
+            return True
+        i = text_norm.find(pat_norm, i + 1)
+    return False
+
+
+FURIMA_SET_WORDS = ("セット", "一式", "コンプリート", "まとめ売り", "まとめ")
+
+
+def furima_stats_for(items, card):
+    """検索結果から対象カードの出品を同定し、統計を返す。
+
+    同定は2段:
+    - 強: タイトルに型番フル表記（シリーズ込み。「!」有無・大小は
+      正規化で吸収）が含まれる
+    - 弱: タイトルに「弾+番号+レアリティ」の部分表記とカード名が
+      含まれる（出品者がシリーズ接頭辞を省略する表記向け。名前が
+      シリーズを事実上特定するため併用できる）
+    セット売りと PSA 等の鑑定品は相場が別物なので除外する。
+    戻り値: (mean, median, count) / 出品なしは None。
+    """
+    full = _furima_norm(card["code"])
+    parts = card["code"].split("-")
+    weak = None
+    if card["rarity"] and len(parts) >= 4:
+        weak = _furima_norm(parts[1] + parts[2] + card["rarity"])
+    name_norm = _furima_norm(furima_search_name(card["name"]))
+    sel = []
+    for _id, title, price in items:
+        t = unicodedata.normalize("NFKC", title)
+        if any(w in t for w in FURIMA_SET_WORDS):
+            continue
+        if "PSA" in t.upper():
+            continue
+        tn = _furima_norm(title)
+        if _furima_contains(tn, full):
+            sel.append(price)
+        elif weak and _furima_contains(tn, weak) and name_norm in tn:
+            sel.append(price)
+    if not sel:
+        return None
+    return (round(statistics.mean(sel)), int(statistics.median(sel)),
+            len(sel))
+
+
+def store_furima_stat(conn, code, today, mean, median, count):
+    """フリマ統計を「変わった日だけ記録」。記録したら True。"""
+    prev = conn.execute(
+        """SELECT mean, median, count FROM furima_stats
+           WHERE code = ? ORDER BY date DESC LIMIT 1""",
+        (code,)).fetchone()
+    if prev and tuple(prev) == (mean, median, count):
+        return False
+    conn.execute(
+        """INSERT OR REPLACE INTO furima_stats
+           (code, date, mean, median, count) VALUES (?, ?, ?, ?, ?)""",
+        (code, today, mean, median, count))
+    return True
+
+
+def furima_targets(conn):
+    """フリマ収集の対象カードを現在価格の降順で返す。
+
+    対象は生成器の公開対象（PUBLIC_RARITIES ∪ 現在価格5,000円
+    以上）のうち、現在価格（販売価格優先、無ければ買取目安）が
+    FURIMA_MIN_PRICE 以上のもの。根拠は STATUS.md の設計記録。
+    """
+    latest = {}
+    for code, source, price in conn.execute(
+            "SELECT code, source, price FROM prices "
+            "ORDER BY code, source, date"):
+        latest[(code, source)] = price
+    cur = conn.execute("SELECT * FROM cards")
+    cols = [d[0] for d in cur.description]
+    out = []
+    for row in cur.fetchall():
+        c = dict(zip(cols, row))
+        price = latest.get((c["code"], "clabo"))
+        if price is None:
+            price = latest.get((c["code"], "pricebase"))
+        price = price or 0
+        if (c["rarity"] in PUBLIC_RARITIES or price >= 5000) \
+                and price >= FURIMA_MIN_PRICE:
+            c["_cur"] = price
+            out.append(c)
+    out.sort(key=lambda c: -c["_cur"])
+    return out
+
+
+def collect_furima(today, conn, limit=None, interval=FURIMA_INTERVAL,
+                   budget=FURIMA_BUDGET_SEC):
+    """対象カードについて Yahoo!フリマを検索し相場統計を記録する。
+
+    同一クエリ（同名・同弾番号でレアリティ違い）は1リクエストに
+    まとめ、レアリティは照合側で分離する。クエリ失敗時はその
+    カードの統計を更新しない（前回値を保持。「出品なし」の誤記録
+    を防ぐ）。budget 秒を超えたら新規クエリを開始しない。
+    """
+    targets = furima_targets(conn)
+    groups = {}
+    for c in targets:
+        groups.setdefault(furima_query(c), []).append(c)
+    queries = sorted(groups, key=lambda q: -groups[q][0]["_cur"])
+    if limit:
+        queries = queries[:limit]
+    # 同日再実行時のレジューム: 今日ぶんの統計が全カードそろって
+    # いるクエリは再検索しない（クエリ単位でコミットしているため、
+    # 途中終了しても続きから再開できる）。
+    done_today = {r[0] for r in conn.execute(
+        "SELECT code FROM furima_stats WHERE date = ?", (today,))}
+    resumed = 0
+    if done_today:
+        kept = []
+        for q in queries:
+            if all(c["code"] in done_today for c in groups[q]):
+                resumed += 1
+            else:
+                kept.append(q)
+        queries = kept
+    print("furima: %d cards -> %d unique queries (interval %.1fs, "
+          "budget %ds, resumed %d)"
+          % (len(targets), len(queries) + resumed, interval, budget,
+             resumed), flush=True)
+    state = {"rate_limited": 0}
+    stored = 0
+    with_price = 0
+    errors = 0
+    done = 0
+    started = time.time()
+    for i, q in enumerate(queries):
+        if i > 0 and time.time() - started > budget:
+            print("furima: budget %ds exceeded, stop at %d/%d queries"
+                  % (budget, i, len(queries)), flush=True)
+            break
+        try:
+            items = furima_search(q, state)
+        except Exception as e:
+            print("furima: query %r FAILED %s" % (q, e), file=sys.stderr,
+                  flush=True)
+            errors += 1
+            items = None
+        if items is not None:
+            for c in groups[q]:
+                st = furima_stats_for(items, c)
+                if st is None:
+                    mean = median = None
+                    count = 0
+                else:
+                    mean, median, count = st
+                    with_price += 1
+                if store_furima_stat(conn, c["code"], today,
+                                     mean, median, count):
+                    stored += 1
+            conn.commit()
+        done = i + 1
+        if done % 25 == 0:
+            print("furima: %d/%d queries done (with_price=%d stored=%d "
+                  "errors=%d 429s=%d)"
+                  % (done, len(queries), with_price, stored, errors,
+                     state["rate_limited"]), flush=True)
+        if i + 1 < len(queries):
+            time.sleep(interval)
+    note = ("cards=%d with_price=%d errors=%d rate_limited=%d "
+            "interval=%.1fs done=%d/%d resumed=%d"
+            % (len(targets), with_price, errors, state["rate_limited"],
+               interval, done, len(queries), resumed))
+    conn.execute(
+        """INSERT INTO runs (date, source, fetched, stored, note)
+           VALUES (?, 'furima', ?, ?, ?)
+           ON CONFLICT(date, source) DO UPDATE SET
+             fetched = excluded.fetched,
+             stored = MAX(runs.stored, excluded.stored),
+             note = excluded.note""",
+        (today, done, stored, note))
+    conn.commit()
+    print("furima: done %s" % note, flush=True)
+    return with_price
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("source", choices=["pricebase", "kaitori", "clabo", "all"])
+    ap.add_argument("source",
+                    choices=["pricebase", "kaitori", "clabo", "furima",
+                             "all"])
+    ap.add_argument("--furima-limit", type=int, default=None,
+                    help="フリマ検索クエリ数の上限（テスト用）")
+    ap.add_argument("--furima-interval", type=float,
+                    default=FURIMA_INTERVAL)
+    ap.add_argument("--furima-budget", type=int,
+                    default=FURIMA_BUDGET_SEC,
+                    help="フリマ収集の時間予算（秒）")
     ap.add_argument("--clabo-from-dir", default=None)
     ap.add_argument("--date", default=None)
     args = ap.parse_args()
@@ -845,6 +1151,15 @@ def main():
         except Exception as e:
             print("clabo: FAILED %s" % e, file=sys.stderr)
             failed.append("clabo")
+    if args.source in ("furima", "all"):
+        # フリマは独立ステップ。失敗しても既存収集・生成は止めない
+        try:
+            collect_furima(today, conn, limit=args.furima_limit,
+                           interval=args.furima_interval,
+                           budget=args.furima_budget)
+        except Exception as e:
+            print("furima: FAILED %s" % e, file=sys.stderr)
+            failed.append("furima")
     conn.close()
     return 1 if failed else 0
 

@@ -60,6 +60,13 @@ const boxRows = db.prepare("SELECT * FROM boxes").all();
 const priceRows = db.prepare(
   "SELECT * FROM prices ORDER BY code, source, date").all();
 const runs = db.prepare("SELECT * FROM runs ORDER BY date").all();
+// フリマ統計は後から追加したテーブルのため、旧DB（テーブル追加前）
+// でも生成が通るよう、無ければ空として扱う
+let furimaRows = [];
+try {
+  furimaRows = db.prepare(
+    "SELECT * FROM furima_stats ORDER BY code, date").all();
+} catch { furimaRows = []; }
 
 const today = new Date(Date.now() + 9 * 3600 * 1000)
   .toISOString().slice(0, 10);
@@ -96,7 +103,12 @@ function dateRange(a, b) {
 // ---------- 価格履歴の束ねと派生値 ----------
 const byCode = new Map();
 for (const c of cards) {
-  byCode.set(c.code, { ...c, hist: { clabo: [], pricebase: [], kaitori: [] } });
+  byCode.set(c.code, { ...c, hist: { clabo: [], pricebase: [], kaitori: [] },
+    fstats: [] });
+}
+for (const f of furimaRows) {
+  const c = byCode.get(f.code);
+  if (c) c.fstats.push(f);
 }
 const boxesByCode = new Map();
 for (const b of boxRows) boxesByCode.set(b.code, { ...b, hist: [] });
@@ -171,6 +183,7 @@ for (const c of byCode.values()) {
   c.sell = latest(c.hist.clabo);
   c.buy = latest(c.hist.pricebase);
   c.buyKaitori = latest(c.hist.kaitori);
+  c.furima = latest(c.fstats);
   c.judge = judge(c);
   const bh = baseHist(c);
   c.chg1 = changePct(bh, 1);
@@ -473,7 +486,7 @@ ${ADSENSE_SLOT_HTML ? `<div class="ad-slot">${ADSENSE_SLOT_HTML}</div>\n` : ""}$
 </main>
 <footer><div class="inner">
 <nav><a href="/about/">このサイトについて</a><a href="/chart-index/about/">指数の説明</a><a href="/privacy/">プライバシーポリシー</a><a href="/contact/">お問い合わせ</a></nav>
-<p>価格データ出典：販売価格は<a href="https://www.c-labo-online.jp/" rel="nofollow">カードラボ</a>、買取目安は<a href="https://price-base.com/useful/lovelive-kaitorilist" rel="nofollow">PRICE BASE</a>、買取価格は<a href="https://www.c-labo-kaitori.jp/" rel="nofollow">カードラボ買取</a>の公開価格を記録したものです。価格は記録時点のもので、現在の価格・在庫を保証しません。</p>
+<p>価格データ出典：販売価格は<a href="https://www.c-labo-online.jp/" rel="nofollow">カードラボ</a>、買取目安は<a href="https://price-base.com/useful/lovelive-kaitorilist" rel="nofollow">PRICE BASE</a>、買取価格は<a href="https://www.c-labo-kaitori.jp/" rel="nofollow">カードラボ買取</a>の公開価格、フリマ相場は<a href="https://paypayfleamarket.yahoo.co.jp/" rel="nofollow">Yahoo!フリマ</a>の出品価格（対象は高額カードのみ）を記録したものです。価格は記録時点のもので、現在の価格・在庫を保証しません。</p>
 <p>${SITE}は個人運営の非公式サイトです。ラブライブ！シリーズおよびカードゲームの権利者とは関係ありません。カード画像は出典元（カードラボ）の商品画像を参照表示しています。一部のカードについては、出典元に表面画像が無いため、公式カードリスト（ラブライブ！シリーズ オフィシャルカードゲーム公式サイト）の画像を当サイトのサーバーから配信しています。</p>
 <p>お問い合わせ：<a href="mailto:a84@muse.ai">a84@muse.ai</a></p>
 </div></footer>
@@ -1107,6 +1120,9 @@ ${SERIES_NAMES[c.series]? `<span class="chip series">${esc(SERIES_NAMES[c.series
 <div class="card"><div class="muted">買取価格（カードラボ買取）</div>
 <div class="big-price">${c.buyKaitori? yen(c.buyKaitori.price): "—"}</div>
 <div class="muted small">${c.buyKaitori? `${c.buyKaitori.date}記録／募集 ${c.buyKaitori.stock == null? "受付中": c.buyKaitori.stock + "枚まで"}`: "価格表示なし"} ${chgBadge(changePct(c.hist.kaitori, 1), "前日比 ")}</div></div>
+${c.fstats.length? `<div class="card"><div class="muted">フリマ相場（Yahoo!フリマ）</div>
+<div class="big-price">${c.furima && c.furima.count > 0? yen(c.furima.median): "—"}</div>
+<div class="muted small">${c.furima && c.furima.count > 0? `中央値／平均 ${yen(c.furima.mean)}／出品 ${c.furima.count}件／${c.furima.date}記録`: `出品なし（${c.furima? c.furima.date: ""}確認）`}</div></div>`: ""}
 <div class="card"><div class="muted">買い時判定（${srcLabel}ベース）</div>
 <div style="margin:8px 0"><span class="badge ${j.key}" style="font-size:16px;padding:3px 14px">${esc(j.label)}</span></div>
 <div class="muted small">${esc(j.reason || "")}</div></div>
@@ -1141,7 +1157,12 @@ ${c.hist.kaitori.length? `<h2>買取価格の記録（カードラボ買取）</
 ${[...c.hist.kaitori].reverse().map((h) =>
 `<tr><td>${h.date}</td><td>${yen(h.price)}</td><td>${h.stock == null? "受付中": h.stock + "枚まで"}</td></tr>`).join("")}
 </table>`: ""}
-<p class="muted small">価格は変化した日だけ記録しています。記録の無い日は前回記録と同価格です。観測開始 ${c.first_seen}／最終確認 ${c.last_seen}。出典：<a href="https://www.c-labo-online.jp/" rel="nofollow">カードラボ</a>（販売価格）、<a href="https://price-base.com/useful/lovelive-kaitorilist" rel="nofollow">PRICE BASE</a>（買取目安）、<a href="https://www.c-labo-kaitori.jp/" rel="nofollow">カードラボ買取</a>（買取価格）。</p>`);
+${c.fstats.length? `<h2>フリマ相場の記録（Yahoo!フリマ）</h2>
+<table><tr><th>記録日</th><th>平均</th><th>中央値</th><th>出品数</th></tr>
+${[...c.fstats].reverse().map((h) =>
+`<tr><td>${h.date}</td><td>${h.count > 0? yen(h.mean): "—"}</td><td>${h.count > 0? yen(h.median): "—"}</td><td>${h.count}件</td></tr>`).join("")}
+</table>`: ""}
+<p class="muted small">価格は変化した日だけ記録しています。記録の無い日は前回記録と同価格です。観測開始 ${c.first_seen}／最終確認 ${c.last_seen}。出典：<a href="https://www.c-labo-online.jp/" rel="nofollow">カードラボ</a>（販売価格）、<a href="https://price-base.com/useful/lovelive-kaitorilist" rel="nofollow">PRICE BASE</a>（買取目安）、<a href="https://www.c-labo-kaitori.jp/" rel="nofollow">カードラボ買取</a>（買取価格）${c.fstats.length? `、<a href="https://paypayfleamarket.yahoo.co.jp/" rel="nofollow">Yahoo!フリマ</a>（フリマ相場）`: ""}。</p>`);
 }
 
 // ---------- ランキング ----------
@@ -1215,6 +1236,7 @@ page("about/index.html", "/about/", "このサイトについて",
 <li><b>カード画像</b>：カードラボの商品画像を参照表示しています</li>
 <li><b>買取目安</b>：<a href="https://price-base.com/useful/lovelive-kaitorilist" rel="nofollow">PRICE BASE</a>の高額買取目安表。実店舗の買取価格ではなく、相場の目安として表示しています。販売価格とは出典が異なるため、カードによっては買取目安が販売価格を上回る場合があります（公表値をそのまま記録しています）</li>
 <li><b>買取価格</b>：<a href="https://www.c-labo-kaitori.jp/" rel="nofollow">カードラボ買取</a>の買取価格表。カードラボの買取店舗が公表する実際の買取価格です。買取目安（PRICE BASE）とあわせて、カードページに出典付きで併記しています</li>
+<li><b>フリマ相場</b>：<a href="https://paypayfleamarket.yahoo.co.jp/" rel="nofollow">Yahoo!フリマ</a>の出品中価格の統計（平均・中央値・出品数）。現在価格10,000円以上の公開カードを対象に、タイトルに型番が明記された出品だけを同定して集計しています（セット売り・鑑定品は除く）</li>
 </ul>
 <p>価格は1日1回記録し、変化した日だけを履歴に残します。表示価格は記録時点のもので、現在の価格・在庫を保証するものではありません。購入・売却の際は各店舗の最新価格をご確認ください。</p>
 <h2>収録範囲</h2>
