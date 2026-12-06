@@ -590,3 +590,9 @@
 - 変更（scripts/generate_site.mjs のみ）：全ページ共通 head の favicon.ico／favicon.png／apple-touch-icon／manifest の各 href と、旧検索URLリダイレクトスタブの favicon／apple-touch-icon、および site.webmanifest 内の icon src（icon-192／icon-512／icon-maskable-512）に版数クエリ `?v=20261206-4` を付与。実ファイル名・アイコン画像の中身は不変（CSS の版数 `?v=20261206-3` とは別管理）
 - 検証（ローカル再生成915ページ）：index.html head・スタブ・manifest の全URLに版数付き、版数なしの旧URLは全HTMLで0件、dist のアイコン6点のMD5は変更前と完全一致
 - 反映：push 後に次回 Actions 実行（dispatch または定期 04:30）で公開反映。端末側はその後に再インストールすると新アイコンになる見込み
+
+## サイト名シグナル追加（2026-12-06）
+
+- Google検索結果でサイト名が本家ブログ名「黒うさぎの秘密のアトリエ」と表示される問題への対策。サブドメインごとにサイト名の手がかりが無かったため。
+- 生成器 `scripts/generate_site.mjs` の layout() の head に `<meta property="og:site_name" content="ラブカ買取＆販売価格観測所">` と WebSite JSON-LD（name=同名、url=https://rabuka.kurousagi-investor.com/）を追加。全ページに反映（/search/ リダイレクトスタブ除く）。
+- ローカル再生成（915ページ）でトップページに両タグを確認済み。反映は次回デプロイ時。
