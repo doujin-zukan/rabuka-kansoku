@@ -1250,7 +1250,7 @@ if (fs.existsSync(CARD_IMG_SRC)) {
   }
 }
 // サイトアイコンを dist ルートへ配置する。
-// アイコンは scripts/make_icon.py で PIL 描画した自作図形で、
+// アイコンは scripts/make_icon.py で生成する（彼方の立ち絵の顔クロップ）。
 // リポジトリには card-img と同じ base64 形式 (assets/icon/<name>.b64)
 // で同梱し、ここで元のファイル名に戻す。
 const ICON_SRC = path.join(BASE, "assets", "icon");
