@@ -417,7 +417,7 @@ function layout({ title, desc, path: p, body, active = "", mode = "card",
 <meta property="og:title" content="${esc(fullTitle)}">
 <meta property="og:description" content="${esc(desc)}">
 <meta property="og:type" content="website">
-<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/style.css?v=20261206-2">
 ${extraHead}${ADSENSE_CODE ? ADSENSE_CODE + "\n" : ""}</head>
 <body>
 <header><div class="header-inner">
@@ -434,7 +434,7 @@ ${ADSENSE_SLOT_HTML ? `<div class="ad-slot">${ADSENSE_SLOT_HTML}</div>\n` : ""}$
 <p>${SITE}は個人運営の非公式サイトです。ラブライブ！シリーズおよびカードゲームの権利者とは関係ありません。カード画像は出典元（カードラボ）の商品画像を参照表示しています。一部のカードについては、出典元に表面画像が無いため、公式カードリスト（ラブライブ！シリーズ オフィシャルカードゲーム公式サイト）の画像を当サイトのサーバーから配信しています。</p>
 </div></footer>
 <nav class="bottom-nav">${nav.bottom}</nav>
-<script src="/assets/app.js"></script>
+<script src="/assets/app.js?v=20261206-2"></script>
 </body>
 </html>`;
 }
@@ -462,11 +462,29 @@ function sparkline(hist, w = 200, h = 40, color = "#f59e0b") {
   const stroke = color || (up ? "#dc2626" : "#2563eb");
   return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><polyline points="${pts.join(" ")}" fill="none" stroke="${stroke}" stroke-width="2"/></svg>`;
 }
+// サムネイルの表示サイズ（クラス→[幅, 高さ] px）。一覧内では全カード
+// 同一サイズに固定する。CSS の .thumb* 規則と同じ値を、width/height
+// 属性＋インライン style でも img に直接持たせる: 端末側に古い
+// style.css がキャッシュされていると外部CSSだけでは効かず、自然
+// サイズ（自前配信 452×630 等）がそのまま出て画面幅いっぱいに
+// 広がる事故が起きたため（2026-12-06 社長実機指摘）。基準サイズは
+// トップ高額ランキングの .thumb-l = 80×113（2位表示が正解と社長指定）。
+const THUMB_SIZE = {
+  thumb: [54, 76], "thumb-l": [80, 113],
+  "thumb-s": [32, 45], "thumb-xs": [20, 28],
+};
 function thumbHtml(item, cls = "thumb") {
+  const s = THUMB_SIZE[cls];
+  const sizeAttr = s
+    ? ` width="${s[0]}" height="${s[1]}" style="width:${s[0]}px;height:${s[1]}px;object-fit:cover"`
+    : "";
+  const phStyle = s
+    ? ` style="width:${s[0]}px;height:${s[1]}px;display:inline-flex;align-items:center;justify-content:center"`
+    : "";
   if (item.image_url) {
-    return `<img class="${cls}" src="${esc(item.image_url)}" alt="${esc(item.name)}" loading="lazy">`;
+    return `<img class="${cls}" src="${esc(item.image_url)}" alt="${esc(item.name)}" loading="lazy"${sizeAttr}>`;
   }
-  return `<span class="${cls} ph">画像なし</span>`;
+  return `<span class="${cls} ph"${phStyle}>画像なし</span>`;
 }
 function cardHtml(c, rank = null, thumbCls = "thumb") {
   const bh = baseHist(c);
@@ -649,7 +667,7 @@ page("all-card/index.html", "/all-card/", "カード一覧",
 <p class="muted" id="count"></p>
 <div class="cards" id="results"></div>
 <p style="text-align:center;margin-top:18px"><button class="btn ghost" id="more" type="button">もっと見る</button></p>
-<script src="/assets/cards-data.js"></script>
+<script src="/assets/cards-data.js?v=20261206-2"></script>
 <script>
 (function(){
   var DATA = window.RABUKA_DATA.cards;
@@ -673,8 +691,8 @@ page("all-card/index.html", "/all-card/", "カード一覧",
     return '<svg class="spark" width="200" height="40" viewBox="0 0 200 40"><polyline points="'+pts+'" fill="none" stroke="#f59e0b" stroke-width="2"/></svg>';
   }
   function thumb(c){
-    return c.img ? '<img class="thumb" src="'+c.img+'" alt="" loading="lazy">'
-                 : '<span class="thumb ph">画像なし</span>';
+    return c.img ? '<img class="thumb" width="54" height="76" style="width:54px;height:76px;object-fit:cover" src="'+c.img+'" alt="" loading="lazy">'
+                 : '<span class="thumb ph" style="width:54px;height:76px;display:inline-flex;align-items:center;justify-content:center">画像なし</span>';
   }
   function render(){
     count.textContent = current.length + '件';
@@ -850,7 +868,7 @@ page("compare/index.html", "/compare/", "カード価格の比較",
 <div class="panel"><svg id="chart" viewBox="0 0 880 320" style="width:100%;background:#fff" role="img" aria-label="比較チャート"></svg>
 <div class="legend" id="legend"></div></div>
 <div id="table" style="margin-top:16px"></div>
-<script src="/assets/cards-data.js"></script>
+<script src="/assets/cards-data.js?v=20261206-2"></script>
 <script>
 (function(){
 var DATA = window.RABUKA_DATA.cards;
@@ -886,7 +904,7 @@ history.replaceState(null,'','?'+params.toString());
 chips.innerHTML = selected.map(function(code,i){
 var c = byCode[code];
 return '<span class="chip" style="background:#fff;border:2px solid '+COLORS[i]+';color:#26221c;font-size:13px;padding:4px 12px">' +
-(c.img? '<img class="thumb-xs" src="'+c.img+'" alt="" loading="lazy">': '') +
+(c.img? '<img class="thumb-xs" width="20" height="28" style="width:20px;height:28px;object-fit:cover" src="'+c.img+'" alt="" loading="lazy">': '') +
 c.name+' <a href="#" data-remove="'+code+'" aria-label="外す">✕</a></span>';
 }).join('') || '<span class="muted">上の検索からカードを追加してください（例：高額カード同士の値動き比較）。</span>';
 chips.querySelectorAll('[data-remove]').forEach(function(a){
@@ -936,7 +954,7 @@ table.innerHTML = '<table><tr><th>カード</th><th>販売価格</th><th>買取�
 selected.map(function(code){
 var c = byCode[code];
 function chg(p){ return p==null?'—':(p>0?'+':'')+p.toFixed(1)+'%';}
-return '<tr><td>'+(c.img? '<img class="thumb-s" src="'+c.img+'" alt="" loading="lazy">': '')+'<a href="'+c.url+'">'+c.name+'</a><div class="code small muted">'+c.code+'</div></td>' +
+return '<tr><td>'+(c.img? '<img class="thumb-s" width="32" height="45" style="width:32px;height:45px;object-fit:cover" src="'+c.img+'" alt="" loading="lazy">': '')+'<a href="'+c.url+'">'+c.name+'</a><div class="code small muted">'+c.code+'</div></td>' +
 '<td>'+yen(c.sell)+'</td><td>'+yen(c.buy)+'</td><td>'+chg(c.chg1)+'</td><td>'+chg(c.chg7)+'</td>' +
 '<td><span class="badge '+c.judgeKey+'">'+c.judgeLabel+'</span></td></tr>';
 }).join('') + '</table>';
@@ -959,7 +977,7 @@ page("mylist/index.html", "/mylist/", "マイリスト",
 <p class="muted">カード・BOXページの「マイリストに追加」で登録した商品をここでまとめて確認できます。登録内容はこの端末のブラウザ内にだけ保存されます。</p>
 <div id="empty" class="panel muted" style="display:none">まだ登録がありません。<a href="/all-card/">カード一覧</a>や<a href="/box/">BOX一覧</a>から気になる商品を追加してください。</div>
 <div class="cards" id="results"></div>
-<script src="/assets/cards-data.js"></script>
+<script src="/assets/cards-data.js?v=20261206-2"></script>
 <script>
 (function(){
 var cards = {}; window.RABUKA_DATA.cards.forEach(function(c){ cards[c.code]=c;});
@@ -973,8 +991,8 @@ var arrow = p>0.05?'▲':p<-0.05?'▼':'―';
 return '<span class="chg '+cls+'">'+arrow+(p>0?'+':'')+p.toFixed(1)+'%</span>';
 }
 function thumb(x){
-return x.img ? '<img class="thumb" src="'+x.img+'" alt="" loading="lazy">'
-             : '<span class="thumb ph">画像なし</span>';
+return x.img ? '<img class="thumb" width="54" height="76" style="width:54px;height:76px;object-fit:cover" src="'+x.img+'" alt="" loading="lazy">'
+             : '<span class="thumb ph" style="width:54px;height:76px;display:inline-flex;align-items:center;justify-content:center">画像なし</span>';
 }
 function render(){
 var list = window.RabukaMylist.list();

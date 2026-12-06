@@ -325,9 +325,14 @@ def parse_clabo_html(page_html):
 
 
 def parse_kaitori_html(page_html):
-    # 買取側も販売側と同じEC基盤で、ブロック構造・画像の付け方は同一。
+    # 買取側も販売側と同じEC基盤で、ブロック構造は同一。
+    # ただし買取側の画像は cards.image_url に絶対に載せない（価格のみ
+    # 取り込む）。2026-12-06 のバグ: 買取収集が image_url を書き、
+    # store() の「既存優先」マージと収集順（kaitori が clabo より先）
+    # の組み合わせで買取側の写真画像が 1,472 件のカードに固定され、
+    # サムネイルが買取サイトの画像を指し続けた。画像の正は販売側
+    # （カードラボ販売）＋監査済みの自前配信のみとする。
     lines = []
-    images = {}
     for block in re.split(r'<li class="list_item_cell', page_html)[1:]:
         text = re.sub(r"<(script|style)[^>]*>.*?</\1>", "", block,
                       flags=re.S)
@@ -337,15 +342,7 @@ def parse_kaitori_html(page_html):
         text = text.replace(" 円", "円")
         if "【ラブカ】" in text:
             lines.append(text)
-            img = extract_image_url(block)
-            if img:
-                for r in parse_kaitori_text(text):
-                    images.setdefault(r["code"], img)
-    rows = parse_kaitori_text("\n".join(lines))
-    for r in rows:
-        if r["code"] in images:
-            r["image_url"] = images[r["code"]]
-    return rows
+    return parse_kaitori_text("\n".join(lines))
 
 
 def clean_box_name(raw):
@@ -651,6 +648,11 @@ def store(conn, rows, source, today):
         # 優先させるためのもの: 534f...=SOLD OUT スタンプ入り、
         # 6c6c...=裏面汎用 llocg0000.jpg、/_/0031...=ファイル名が
         # 空の NO IMAGE プレースホルダURL（末尾まで完全一致）。
+        # 追加の CASE: 既存画像が買取サイト（c-labo-kaitori）の
+        # URL の場合は、買取以外のソースが画像を持ってきたときに
+        # 差し替える（2026-12-06 の買取画像固定バグの自己修復用。
+        # 買取収集は画像を一切持ってこないため excluded が買取
+        # URL になることはない）。
         conn.execute(
             """INSERT INTO cards (code, name, rarity, series, product, pack,
                                   first_seen, last_seen, image_url)
@@ -668,6 +670,10 @@ def store(conn, rows, source, today):
                      OR cards.image_url LIKE '%6c6c6f63673030302e6a7067%'
                      OR cards.image_url LIKE '%/_/003136300000740066.jpg'
                      THEN COALESCE(excluded.image_url, cards.image_url)
+                   WHEN cards.image_url LIKE '%c-labo-kaitori%'
+                     AND excluded.image_url IS NOT NULL
+                     AND excluded.image_url NOT LIKE '%c-labo-kaitori%'
+                     THEN excluded.image_url
                    ELSE COALESCE(cards.image_url, excluded.image_url)
                  END""",
             (r["code"], r["name"], r["rarity"], r["series"], r["product"],
