@@ -25,6 +25,7 @@ global_photo async_image_box の data-src を型番（boxesは商品ID）に
 紐付け、cards.image_url / boxes.image_url に保存する。
 """
 import argparse
+import binascii
 import datetime
 import html as html_mod
 import os
@@ -136,13 +137,15 @@ def parse_pricebase(page_html):
                 if pm:
                     price = int(pm.group(0).replace(",", ""))
             img_m = re.search(r'<img[^>]*src="([^"]+)"', li)
+            img_url = html_mod.unescape(img_m.group(1)) if img_m else None
+            if is_generic_image_url(img_url):
+                img_url = None
             rows.append({
                 "code": code, "name": name,
                 "rarity": rarity or rarity_label,
                 "series": series, "product": product,
                 "pack": pack, "price": price, "stock": None,
-                "image_url": html_mod.unescape(img_m.group(1))
-                if img_m else None,
+                "image_url": img_url,
             })
     return rows
 
@@ -245,10 +248,53 @@ def normalize_image_url(url):
     return url.replace(SOLD_OUT_HEX, "")
 
 
+GENERIC_IMAGE_BASENAMES = {"llocg0000.jpg"}
+
+
+def decoded_image_name(url):
+    """カードラボ系URLの hex 部先頭要素（実ファイル名）を返す。
+
+    hex 化されていないURLでは None。
+    """
+    if not url:
+        return None
+    m = re.search(r"/_/([0-9a-f]+)\.jpg", url)
+    if not m:
+        return None
+    try:
+        raw = binascii.unhexlify(m.group(1)).decode("utf-8", "replace")
+    except Exception:
+        return None
+    return raw.split("\x00")[0]
+
+
+def is_generic_image_url(url):
+    """裏面汎用画像・NO IMAGE プレースホルダのURLなら True。
+
+    2026-12-06 の実画像監査で確定した2パターン:
+    - ファイル名が llocg0000.jpg = カード裏面の汎用画像（両店舗とも
+      商品画像未登録時の既定画像として使う）
+    - ファイル名が空 = NO IMAGE プレースホルダが返るURL
+    """
+    name = decoded_image_name(url)
+    if name is None:
+        return False
+    if name == "":
+        return True
+    return name.split("/")[-1] in GENERIC_IMAGE_BASENAMES
+
+
 def extract_image_url(block):
-    """商品ブロック内の商品画像URL（遅延読込用 data-src）を返す。"""
+    """商品ブロック内の商品画像URL（遅延読込用 data-src）を返す。
+
+    裏面汎用画像・NO IMAGE のURLは「画像なし」として捨てる
+    （裏面は全カード共通で、カードの画像として意味がないため）。
+    """
     m = IMG_RE.search(block)
-    return normalize_image_url(html_mod.unescape(m.group(1))) if m else None
+    if not m:
+        return None
+    url = normalize_image_url(html_mod.unescape(m.group(1)))
+    return None if is_generic_image_url(url) else url
 
 
 def parse_clabo_html(page_html):
@@ -557,6 +603,28 @@ def runs_note(conn, source, today, fetched, unique):
     return note
 
 
+def drop_shared_images(by_code, source):
+    """同一ラン内で3件以上の別カードが同じ画像URLを使っていたら、
+    汎用画像（裏面写真の使い回し等）とみなして落とす。
+
+    2026-12-06 の実画像監査で、裏面写真ファイルが複数カードに
+    使い回されていたのが裏面混入の主経路だったための対策。
+    表面画像はカードごとに別ファイルが原則なので、3件以上の
+    共有は表面では起こらない。
+    """
+    counts = {}
+    for r in by_code.values():
+        if r.get("image_url"):
+            counts[r["image_url"]] = counts.get(r["image_url"], 0) + 1
+    for url, n in counts.items():
+        if n >= 3:
+            print("WARNING: %s image shared by %d cards, dropped: %s"
+                  % (source, n, url), file=sys.stderr)
+            for r in by_code.values():
+                if r.get("image_url") == url:
+                    r["image_url"] = None
+
+
 def store(conn, rows, source, today):
     by_code = {}
     for r in rows:
@@ -572,8 +640,14 @@ def store(conn, rows, source, today):
                 by_code[r["code"]] = r
             elif not cur.get("image_url") and r.get("image_url"):
                 cur["image_url"] = r["image_url"]
+    drop_shared_images(by_code, source)
     stored = 0
     for r in by_code.values():
+        # image_url の CASE にある hex パターンは、既存画像が
+        # 「差し替え可能な質の悪い画像」のときにだけ新しいURLを
+        # 優先させるためのもの: 534f...=SOLD OUT スタンプ入り、
+        # 6c6c...=裏面汎用 llocg0000.jpg、/_/0031...=ファイル名が
+        # 空の NO IMAGE プレースホルダURL（末尾まで完全一致）。
         conn.execute(
             """INSERT INTO cards (code, name, rarity, series, product, pack,
                                   first_seen, last_seen, image_url)
@@ -586,6 +660,8 @@ def store(conn, rows, source, today):
                  last_seen = excluded.last_seen,
                  image_url = CASE
                    WHEN cards.image_url LIKE '%534f4c44204f5554%'
+                     OR cards.image_url LIKE '%6c6c6f63673030302e6a7067%'
+                     OR cards.image_url LIKE '%/_/003136300000740066.jpg'
                      THEN COALESCE(excluded.image_url, cards.image_url)
                    ELSE COALESCE(cards.image_url, excluded.image_url)
                  END""",
@@ -625,6 +701,7 @@ def store_boxes(conn, rows, today):
         if cur and not r.get("image_url") and cur.get("image_url"):
             r = dict(r, image_url=cur["image_url"])
         by_code[r["code"]] = r
+    drop_shared_images(by_code, "clabo-box")
     stored = 0
     for r in by_code.values():
         conn.execute(
@@ -636,6 +713,8 @@ def store_boxes(conn, rows, today):
                  last_seen = excluded.last_seen,
                  image_url = CASE
                    WHEN boxes.image_url LIKE '%534f4c44204f5554%'
+                     OR boxes.image_url LIKE '%6c6c6f63673030302e6a7067%'
+                     OR boxes.image_url LIKE '%/_/003136300000740066.jpg'
                      THEN COALESCE(excluded.image_url, boxes.image_url)
                    ELSE COALESCE(boxes.image_url, excluded.image_url)
                  END""",
