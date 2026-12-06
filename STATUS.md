@@ -583,3 +583,10 @@
 ### push 前のリモート整合（run #10 との競合回避）
 - push 直前にリモート main は 649dc00（run #10 の daily update、2026-12-06 13:35 JST）まで進んでおり、ローカルDBより新しい状態だった。コード3ファイル（collect.py／generate_site.mjs／STATUS.md）は diff がフリマ変更分のみで競合なしを確認
 - kansoku.sql はサイズ超過で直接取得できなかったため、run #10 がデプロイした公開サイトの cards-data.js とローカルDBを全844種＋BOX15種で突合。差分は **2026-12-06 の在庫変化25件のみ**（全て同価格・在庫減、例：PL!N-BP3-008-SEC 在庫3→2）で、価格差分は0件。この25件をローカルDBへマージしてからダンプ・push した（run #10 の記録を巻き戻していない）
+
+## アイコンURLの版数付与（2026-12-06、PWAアイコンの強制リフレッシュ）
+
+- 背景：サーバー側のアイコン実体はAI生成彼方版に差し替え済み（公開側MD5照合済み）だが、Chrome／WebAPK が旧アイコンを強くキャッシュし、端末側で再インストールしても旧アイコンのままになるため、URL自体を変えて新規取得を強制する
+- 変更（scripts/generate_site.mjs のみ）：全ページ共通 head の favicon.ico／favicon.png／apple-touch-icon／manifest の各 href と、旧検索URLリダイレクトスタブの favicon／apple-touch-icon、および site.webmanifest 内の icon src（icon-192／icon-512／icon-maskable-512）に版数クエリ `?v=20261206-4` を付与。実ファイル名・アイコン画像の中身は不変（CSS の版数 `?v=20261206-3` とは別管理）
+- 検証（ローカル再生成915ページ）：index.html head・スタブ・manifest の全URLに版数付き、版数なしの旧URLは全HTMLで0件、dist のアイコン6点のMD5は変更前と完全一致
+- 反映：push 後に次回 Actions 実行（dispatch または定期 04:30）で公開反映。端末側はその後に再インストールすると新アイコンになる見込み
