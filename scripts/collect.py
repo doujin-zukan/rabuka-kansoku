@@ -643,6 +643,9 @@ def store(conn, rows, source, today):
     drop_shared_images(by_code, source)
     stored = 0
     for r in by_code.values():
+        # image_url が '/assets/%' のものは自前配信画像（公式カード
+        # リストから取得しリポジトリ同梱した表面画像）で、収集側では
+        # 絶対に上書きしない（CASE の先頭で保持）。
         # image_url の CASE にある hex パターンは、既存画像が
         # 「差し替え可能な質の悪い画像」のときにだけ新しいURLを
         # 優先させるためのもの: 534f...=SOLD OUT スタンプ入り、
@@ -659,6 +662,8 @@ def store(conn, rows, source, today):
                              ELSE cards.pack END,
                  last_seen = excluded.last_seen,
                  image_url = CASE
+                   WHEN cards.image_url LIKE '/assets/%'
+                     THEN cards.image_url
                    WHEN cards.image_url LIKE '%534f4c44204f5554%'
                      OR cards.image_url LIKE '%6c6c6f63673030302e6a7067%'
                      OR cards.image_url LIKE '%/_/003136300000740066.jpg'
@@ -712,6 +717,8 @@ def store_boxes(conn, rows, today):
                  name = excluded.name, kind = excluded.kind,
                  last_seen = excluded.last_seen,
                  image_url = CASE
+                   WHEN boxes.image_url LIKE '/assets/%'
+                     THEN boxes.image_url
                    WHEN boxes.image_url LIKE '%534f4c44204f5554%'
                      OR boxes.image_url LIKE '%6c6c6f63673030302e6a7067%'
                      OR boxes.image_url LIKE '%/_/003136300000740066.jpg'

@@ -394,3 +394,20 @@
 ### 反映
 - scripts/collect.py・data/kansoku.sql・STATUS.md を GitHub main へ push（公開反映は次回 Actions 日次実行）
 - 作業証跡：verify-20261206/back-audit/（監査・修正スクリプト、結果JSON、修正前DBバックアップ kansoku-backup-before-backfix.db）
+
+## 画像残件26件：公式カードリスト調査と自前配信化（2026-12-06、社長判断）
+
+### 公式カードリスト調査（前報）
+- 公式サイト（llofficial-cardgame.com、ブシロード）のカード検索は裏側API（/manage/card-list-user/list、keyword＋keyword_type=no で型番検索）で引け、各カードに picture（画像パス）が返る。画像URLの規則は `https://llofficial-cardgame.com/wordpress/wp-content/images/cardlist/<picture>`（例：PL!-bp3-026-SECL → BP08/PL!-bp3-026-SECL.png。社長の具体例どおり Google 画像検索でも公式の表面画像が出る）
+- **残件26件は全件、公式カードリストに表面画像が存在した（26/26）**。対応表は verify-20261206/back-audit/official_selfhost_manifest.json（型番→公式 picture パス・URL）
+- 注意点：公式画像は全て中央に「SAMPLE」の透かしが入ったものが公式カードリストの標準仕様（ブシロードのカード紹介画像は一律この形式）。画像利用に関する明示のガイドラインは公式サイト上では確認できなかったため、出典を明記した上で公式画像をそのまま使う形にした
+
+### 自前配信化（社長判断「本家ブログみたいに画像アップロードすれば良くね」）
+- 外部直リンクにせず、26件の公式画像をダウンロード→JPEG化し、リポジトリ同梱して rabuka サブドメイン配下 /assets/card-img/<slug>.jpg で配信する方式に変更
+- GitHub 連携（push-files）は UTF-8 テキストしか送れないため、リポジトリ内は base64 形式 assets/card-img/<slug>.jpg.b64 で保持し、generate_site.mjs が生成時に dist/assets/card-img/<slug>.jpg へ復元する（復元後のバイト一致を MD5 で確認済み）
+- DB：26件の cards.image_url を '/assets/card-img/<slug>.jpg' に設定（NULL は 26→0件）
+- 保持ルール：collect.py の store()/store_boxes() の画像マージ CASE 先頭に「image_url が '/assets/%' なら無条件で保持」を追加。単体テストで、収集側が別URLを持ってきても自前画像が上書きされないことを確認済み
+- 出典表記：フッターに「一部のカードは公式カードリスト（公式サイト）の画像を当サイトのサーバーから配信」を追加
+- 検証：再生成（915ページ）でトップ高額ランキング1位 PL!N-SD2-000-SECS を含む26件が自前パス参照になり、dist に26ファイル配置されることを確認
+- 結果：**救えた件数 26/26、なお画像が無い件数 0**（プレースホルダ表示のカードはゼロになった）
+- 作業証跡：verify-20261206/back-audit/official_selfhost_manifest.json、修正前DBバックアップ kansoku-backup-before-selfhost.db

@@ -431,7 +431,7 @@ ${ADSENSE_SLOT_HTML ? `<div class="ad-slot">${ADSENSE_SLOT_HTML}</div>\n` : ""}$
 <footer><div class="inner">
 <nav><a href="/about/">このサイトについて</a><a href="/chart-index/about/">指数の説明</a><a href="/privacy/">プライバシーポリシー</a><a href="/contact/">お問い合わせ</a></nav>
 <p>価格データ出典：販売価格は<a href="https://www.c-labo-online.jp/" rel="nofollow">カードラボ</a>、買取目安は<a href="https://price-base.com/useful/lovelive-kaitorilist" rel="nofollow">PRICE BASE</a>、買取価格は<a href="https://www.c-labo-kaitori.jp/" rel="nofollow">カードラボ買取</a>の公開価格を記録したものです。価格は記録時点のもので、現在の価格・在庫を保証しません。</p>
-<p>${SITE}は個人運営の非公式サイトです。ラブライブ！シリーズおよびカードゲームの権利者とは関係ありません。カード画像は出典元（カードラボ）の商品画像を参照表示しています。</p>
+<p>${SITE}は個人運営の非公式サイトです。ラブライブ！シリーズおよびカードゲームの権利者とは関係ありません。カード画像は出典元（カードラボ）の商品画像を参照表示しています。一部のカードについては、出典元に表面画像が無いため、公式カードリスト（ラブライブ！シリーズ オフィシャルカードゲーム公式サイト）の画像を当サイトのサーバーから配信しています。</p>
 </div></footer>
 <nav class="bottom-nav">${nav.bottom}</nav>
 <script src="/assets/app.js"></script>
@@ -1204,6 +1204,26 @@ const clientData = {
 };
 
 // ---------- その他ファイル ----------
+// 自前配信のカード画像を dist へ配置する。
+// 出典元に表面画像が無いカード向けに、公式カードリストの画像を
+// 自前サーバーから配信するためのもの（image_url が '/assets/%')。
+// リポジトリには GitHub のテキスト転送制約のため base64 形式
+// (assets/card-img/<slug>.jpg.b64) で同梱し、ここで .jpg に戻す。
+// 素の .jpg が置かれている場合はそのまま複写する。
+const CARD_IMG_SRC = path.join(BASE, "assets", "card-img");
+if (fs.existsSync(CARD_IMG_SRC)) {
+  const dst = path.join(DIST, "assets", "card-img");
+  fs.mkdirSync(dst, { recursive: true });
+  for (const fn of fs.readdirSync(CARD_IMG_SRC)) {
+    if (fn.endsWith(".jpg.b64")) {
+      const b64 = fs.readFileSync(path.join(CARD_IMG_SRC, fn), "utf8");
+      fs.writeFileSync(path.join(dst, fn.slice(0, -4)),
+        Buffer.from(b64.replace(/\s+/g, ""), "base64"));
+    } else if (fn.endsWith(".jpg")) {
+      fs.copyFileSync(path.join(CARD_IMG_SRC, fn), path.join(dst, fn));
+    }
+  }
+}
 writePage("style.css", CSS);
 writePage("assets/app.js", APP_JS);
 writePage("assets/cards-data.js",
