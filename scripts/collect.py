@@ -219,11 +219,19 @@ def parse_clabo_text(text):
         pack_m = re.search(
             r"収録タイトル[:：]\s*(.+?)(?:\s+ご注文|\s+商品状態|$)", line)
         pack = pack_m.group(1).strip() if pack_m else ""
+        price = int(price_s.replace(",", ""))
+        # 売り切れダミー価格ガード（PDCA 2026-12-07）: カードラボは
+        # 在庫なし商品に ¥99,999 のダミー価格を付けることがある。
+        # 実価格ではないため、在庫0 かつ ¥99,999 のときは価格なし
+        # （None）として扱い、記録しない（買取価格を下回る偽の
+        # 販売価格が高額ランキングに載った欠陥の再発防止）。
+        if stock == 0 and price == 99999:
+            price = None
         rows.append({
             "code": code, "name": name.strip(),
             "rarity": rarity or rarity_label.strip(),
             "series": series, "product": product,
-            "pack": pack, "price": int(price_s.replace(",", "")),
+            "pack": pack, "price": price,
             "stock": stock,
         })
     return rows
