@@ -571,7 +571,7 @@ function cardHtml(c, rank = null, thumbCls = "thumb") {
 <span class="chip rarity">${esc(c.rarity)}</span><span class="chip">${esc(c.pack_name)}</span>
 </div></div>
 <div class="price-row"><span>販売価格</span><span><b>${c.sell ? yen(c.sell.price) : "—"}</b> ${chgBadge(c.chg1)}</span></div>
-<div class="price-row"><span>買取目安</span><b>${c.buy ? yen(c.buy.price) : "—"}</b></div>
+<div class="price-row"><span>${c.buy ? "買取目安" : c.buyKaitori ? "買取価格" : "買取目安"}</span><b>${yen(c.buy?.price ?? c.buyKaitori?.price ?? null)}</b></div>
 ${sparkline(bh)}
 <div style="margin-top:8px"><span class="badge ${c.judge.key}">${esc(c.judge.label)}</span></div>
 </div>`;
@@ -752,6 +752,10 @@ page("all-card/index.html", "/all-card/", "カード一覧",
       more = document.getElementById('more');
   var shown = 60, current = DATA;
   function yen(n){ return n==null ? '—' : '¥' + n.toLocaleString('ja-JP'); }
+  function buyRow(c){
+    var label = c.buy!=null ? '買取目安' : (c.buyK!=null ? '買取価格' : '買取目安');
+    return '<div class="price-row"><span>'+label+'</span><b>'+yen(c.buy!=null?c.buy:c.buyK)+'</b></div>';
+  }
   function chg(p){
     if (p==null) return '';
     var cls = p>0.05?'up':p<-0.05?'down':'flat';
@@ -777,7 +781,7 @@ page("all-card/index.html", "/all-card/", "カード一覧",
       '<div class="code">'+c.code+'</div>' +
       '<span class="chip rarity">'+c.rarity+'</span><span class="chip">'+c.pack+'</span></div></div>' +
       '<div class="price-row"><span>販売価格</span><span><b>'+yen(c.sell)+'</b> '+chg(c.chg1)+'</span></div>' +
-      '<div class="price-row"><span>買取目安</span><b>'+yen(c.buy)+'</b></div>' +
+      buyRow(c) +
       spark(c.hist) +
       '<div style="margin-top:8px"><span class="badge '+c.judgeKey+'">'+c.judgeLabel+'</span></div></div>';
     }).join('');
@@ -796,7 +800,7 @@ page("all-card/index.html", "/all-card/", "カード一覧",
     current.sort(function(a,b){
       if (key==='sell-desc') return (b.sell??-1)-(a.sell??-1);
       if (key==='sell-asc') return (a.sell??1e12)-(b.sell??1e12);
-      if (key==='buy-desc') return (b.buy??-1)-(a.buy??-1);
+      if (key==='buy-desc') return ((b.buy??b.buyK)??-1)-((a.buy??a.buyK)??-1);
       if (key==='chg-desc') return (b.chg1??-1e9)-(a.chg1??-1e9);
       if (key==='chg-asc') return (a.chg1??1e9)-(b.chg1??1e9);
       return a.name.localeCompare(b.name,'ja');
@@ -1027,12 +1031,12 @@ chart.innerHTML = svg;
 legend.innerHTML = series.map(function(s){
 return '<span><span class="sw" style="background:'+s.color+'"></span>'+s.c.name+'</span>';
 }).join('');
-table.innerHTML = '<table><tr><th>カード</th><th>販売価格</th><th>買取目安</th><th>前日比</th><th>7日変動</th><th>判定</th></tr>' +
+table.innerHTML = '<table><tr><th>カード</th><th>販売価格</th><th>買取目安／買取価格</th><th>前日比</th><th>7日変動</th><th>判定</th></tr>' +
 selected.map(function(code){
 var c = byCode[code];
 function chg(p){ return p==null?'—':(p>0?'+':'')+p.toFixed(1)+'%';}
 return '<tr><td>'+(c.img? '<img class="thumb-s" width="32" height="45" style="width:32px;height:45px;object-fit:cover" src="'+c.img+'" alt="" loading="lazy">': '')+'<a href="'+c.url+'">'+c.name+'</a><div class="code small muted">'+c.code+'</div></td>' +
-'<td>'+yen(c.sell)+'</td><td>'+yen(c.buy)+'</td><td>'+chg(c.chg1)+'</td><td>'+chg(c.chg7)+'</td>' +
+'<td>'+yen(c.sell)+'</td><td>'+yen(c.buy!=null?c.buy:c.buyK)+(c.buy==null&&c.buyK!=null?'<div class="small muted">買取価格</div>':'')+'</td><td>'+chg(c.chg1)+'</td><td>'+chg(c.chg7)+'</td>' +
 '<td><span class="badge '+c.judgeKey+'">'+c.judgeLabel+'</span></td></tr>';
 }).join('') + '</table>';
 }
@@ -1061,6 +1065,10 @@ var cards = {}; window.RABUKA_DATA.cards.forEach(function(c){ cards[c.code]=c;})
 var boxes = {}; window.RABUKA_DATA.boxes.forEach(function(b){ boxes[b.code]=b;});
 var results = document.getElementById('results'), empty = document.getElementById('empty');
 function yen(n){ return n==null? '—': '¥' + n.toLocaleString('ja-JP');}
+function buyRow(c){
+var label = c.buy!=null? '買取目安': (c.buyK!=null? '買取価格': '買取目安');
+return '<div class="price-row"><span>'+label+'</span><b>'+yen(c.buy!=null?c.buy:c.buyK)+'</b></div>';
+}
 function chg(p){
 if (p==null) return '';
 var cls = p>0.05?'up':p<-0.05?'down':'flat';
@@ -1082,7 +1090,7 @@ return '<div class="card"><div class="card-top">' + thumb(c) + '<div class="card
 '<div class="code">'+c.code+'</div>' +
 '<span class="chip rarity">'+c.rarity+'</span><span class="chip">'+c.pack+'</span></div></div>' +
 '<div class="price-row"><span>販売価格</span><span><b>'+yen(c.sell)+'</b> '+chg(c.chg1)+'</span></div>' +
-'<div class="price-row"><span>買取目安</span><b>'+yen(c.buy)+'</b></div>' +
+buyRow(c) +
 '<div style="margin-top:8px"><span class="badge '+c.judgeKey+'">'+c.judgeLabel+'</span> ' +
 '<button class="btn ghost" type="button" data-remove="'+code+'" style="padding:4px 12px;font-size:12px">外す</button></div></div>';
 }
@@ -1304,6 +1312,7 @@ const clientData = {
     img: c.image_url ?? null,
     pack: c.pack_name, packKey: c.pack_key,
     sell: c.sell?.price ?? null, buy: c.buy?.price ?? null,
+    buyK: c.buyKaitori?.price ?? null,
     stock: c.sell?.stock ?? null,
     chg1: c.chg1, chg7: c.chg7, chg30: c.chg30,
     judgeKey: c.judge.key, judgeLabel: c.judge.label,
