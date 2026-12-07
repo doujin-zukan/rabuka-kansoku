@@ -21,6 +21,15 @@
            既存収集とは独立したステップで、失敗しても他ソースの
            収集・生成は止まらない。方式はアイカツ観測所の実証済み
            実装が土台（検索ページ埋め込みJSONの抽出）。
+  - dragonstar: ドラゴンスター ネット買取 (buy.dorasuta.jp) の
+           買取価格。タイトル別カタログの商品ページに型番入りで
+           掲載される（2026-11-23頃の検索キャッシュでラブカ商品
+           ページと価格を確認済み）。対象は DB に既にあるカード
+           のみで、新規カードは作らない。ただし dorasuta.jp /
+           buy.dorasuta.jp とも Cloudflare の JS チャレンジ配下で
+           curl / urllib のどちらでも 403 になる（2026-12-07
+           実測）。取得できる間は取り込み、403 の間は runs に
+           BLOCKED を記録して正常終了する（失敗分離）。
 
 価格記録は「変化した日だけ記録」方式。同一 (code, source) で
 (price, stock) が前回記録と同一なら新規行を作らない。
@@ -34,6 +43,7 @@ import argparse
 import binascii
 import datetime
 import html as html_mod
+import json
 import os
 import re
 import sqlite3
@@ -54,6 +64,12 @@ PRICEBASE_URL = "https://price-base.com/useful/lovelive-kaitorilist"
 CLABO_LIST = "https://www.c-labo-online.jp/product-list/2994/0/normal"
 KAITORI_LIST = "https://www.c-labo-kaitori.jp/product-list/866"
 FURIMA_SEARCH = "https://paypayfleamarket.yahoo.co.jp/search/"
+DRAGONSTAR_BUY_BASE = "https://buy.dorasuta.jp"
+# タイトル別パスの候補。同プラットフォームの命名規則
+# (hololive-official-cardgame 等) からの推定で、2026-12-07 時点では
+# Cloudflare の 403 で実在確認が取れていない。取得が開いたら
+# 先頭から順に試し、商品が取れたパスを採用する。
+DRAGONSTAR_BUY_PATHS = ("lovelive-official-cardgame", "lovelive-cardgame")
 
 # フリマ検索のリクエスト間隔（秒）。取得時間は別にかかるため実効は
 # 約10秒/件。アイカツ観測所で4秒間隔だと終盤に429が出た教訓から
@@ -1085,11 +1101,195 @@ def collect_furima(today, conn, limit=None, interval=FURIMA_INTERVAL,
     return with_price
 
 
+# ---------- ドラゴンスター ネット買取 ----------
+def _dragonstar_row(raw_name, price):
+    """商品タイトル「カード名(型番) | レアリティ | …」と価格から
+    収集行を作る。型番が解釈できないものは捨てる。"""
+    if price is None:
+        return None
+    try:
+        price = int(str(price).replace(",", ""))
+    except (TypeError, ValueError):
+        return None
+    m = re.search(r"\(([^)]+)\)", raw_name or "")
+    if not m:
+        return None
+    parsed = parse_code(m.group(1))
+    if not parsed:
+        return None
+    code, series, product, rarity = parsed
+    name = (raw_name or "")[:m.start()].strip()
+    name = re.sub(r"^ラブライブ！オフィシャルカードゲーム\s*", "", name)
+    if any(k in name for k in CLABO_EXCLUDE):
+        return None
+    return {"code": code, "name": name, "rarity": rarity,
+            "series": series, "product": product, "pack": "",
+            "price": price, "stock": None}
+
+
+def parse_dragonstar_buy_html(page_html):
+    """ネット買取の一覧ページから買取価格行を抽出する。
+
+    商品ページには JSON-LD (Product / offers.price) が埋め込まれ、
+    タイトルは「カード名(型番) | レアリティ | ドラゴンスター
+    ネット買取」形式であることを検索キャッシュの実物で確認済み
+    (2026-12-07)。まず JSON-LD を読み、取れなければタグを落とした
+    テキストから「名前(型番)」＋直後の価格表記を拾う予備経路を使う。
+    """
+    rows = []
+    seen = set()
+    for m in re.finditer(
+            r'<script[^>]*type="application/ld\+json"[^>]*>(.*?)</script>',
+            page_html, re.S):
+        try:
+            data = json.loads(m.group(1))
+        except Exception:
+            continue
+        items = data if isinstance(data, list) else [data]
+        for it in items:
+            if not isinstance(it, dict) or it.get("@type") != "Product":
+                continue
+            offers = it.get("offers") or {}
+            if isinstance(offers, list):
+                offers = offers[0] if offers else {}
+            row = _dragonstar_row(it.get("name"),
+                                  offers.get("price"))
+            if row and row["code"] not in seen:
+                seen.add(row["code"])
+                rows.append(row)
+    if rows:
+        return rows
+    text = re.sub(r"<(script|style)[^>]*>.*?</\1>", "", page_html,
+                  flags=re.S)
+    text = re.sub(r"<[^>]+>", "\n", text)
+    text = html_mod.unescape(text)
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    for i, ln in enumerate(lines):
+        if not re.search(r"\([^)]+\)", ln):
+            continue
+        price = None
+        for ln2 in lines[i:i + 4]:
+            pm = re.search(r"([\d,]+)\s*円", ln2)
+            if pm:
+                price = int(pm.group(1).replace(",", ""))
+                break
+        row = _dragonstar_row(ln, price)
+        if row and row["code"] not in seen:
+            seen.add(row["code"])
+            rows.append(row)
+    return rows
+
+
+def _dragonstar_name_key(s):
+    """名前照合用キー: NFKC化し、（…）注記と空白を落とす。"""
+    s = unicodedata.normalize("NFKC", s or "")
+    s = re.sub(r"（[^）]*）", "", s)
+    return re.sub(r"\s+", "", s)
+
+
+def _fetch_dragonstar(url):
+    """カードラボで実証済みの curl（素のUA）を先に試し、駄目なら
+    urllib（ブラウザ系ヘッダ）に切り替える。どちらも HTTP エラー
+    なら最後の HTTPError を送出する。"""
+    try:
+        return fetch_curl(url)
+    except urllib.error.HTTPError:
+        return fetch(url)
+
+
+def collect_dragonstar(today, conn):
+    """ドラゴンスター ネット買取の買取価格を、DB に既にある
+    カード分だけ取り込む（型番＋レアリティで同定し、カード名の
+    照合も通ったものだけ。新規カードは作らない）。
+
+    2026-12-07 時点では Cloudflare の JS チャレンジで 403 となり
+    取得できない。403 の場合は runs に BLOCKED を記録して正常
+    終了する（失敗分離。サイト側の制限が変われば自動で復活する）。
+    """
+    existing = {}
+    for code, name, rarity, series, product, pack in conn.execute(
+            "SELECT code, name, rarity, series, product, pack "
+            "FROM cards"):
+        existing[code] = {"name": name, "rarity": rarity,
+                          "series": series, "product": product,
+                          "pack": pack}
+    rows = []
+    last_err = None
+    used_url = None
+    for path_slug in DRAGONSTAR_BUY_PATHS:
+        url = DRAGONSTAR_BUY_BASE + "/" + path_slug
+        try:
+            first = _fetch_dragonstar(url)
+        except urllib.error.HTTPError as e:
+            last_err = (url, e.code)
+            print("dragonstar: HTTP %d at %s" % (e.code, url),
+                  file=sys.stderr, flush=True)
+            continue
+        page_rows = parse_dragonstar_buy_html(first)
+        rows += page_rows
+        used_url = url
+        # ページネーション (page=N) があれば上限まで辿る
+        page_nums = [int(x) for x in re.findall(
+            r'href="[^"]*[?&;]page=(\d+)', first)]
+        max_page = max(page_nums) if page_nums else 1
+        for p in range(2, min(max_page, 30) + 1):
+            time.sleep(3)
+            try:
+                page_html = _fetch_dragonstar(url + "?page=" + str(p))
+            except Exception as e:
+                print("dragonstar: page %d failed %s" % (p, e),
+                      file=sys.stderr, flush=True)
+                break
+            rows += parse_dragonstar_buy_html(page_html)
+        if rows:
+            break
+    if not rows:
+        if last_err is not None:
+            url, code = last_err
+            note = ("BLOCKED HTTP %d at %s unique=0"
+                    % (code, url)) if code == 403 else (
+                    "FAILED HTTP %d at %s unique=0" % (code, url))
+        else:
+            note = "NO PRODUCTS (title path candidates exhausted) unique=0"
+        conn.execute(
+            """INSERT OR REPLACE INTO runs
+               (date, source, fetched, stored, note)
+               VALUES (?, 'dragonstar', 0, 0, ?)""",
+            (today, note))
+        conn.commit()
+        print("dragonstar: %s (recorded, skip)" % note, flush=True)
+        return 0, 0
+    matched = []
+    rejected = 0
+    for r in rows:
+        card = existing.get(r["code"])
+        if card is None:
+            continue
+        site_key = _dragonstar_name_key(r["name"])
+        db_key = _dragonstar_name_key(card["name"])
+        if site_key and site_key not in db_key and db_key not in site_key:
+            rejected += 1
+            print("dragonstar: name mismatch skip %s site=%r db=%r"
+                  % (r["code"], r["name"], card["name"]),
+                  file=sys.stderr, flush=True)
+            continue
+        matched.append({
+            "code": r["code"], "name": card["name"],
+            "rarity": card["rarity"], "series": card["series"],
+            "product": card["product"], "pack": card["pack"],
+            "price": r["price"], "stock": None})
+    uniq, stored = store(conn, matched, "dragonstar", today)
+    print("dragonstar: fetched=%d matched=%d name_rejected=%d "
+          "stored=%d (%s)"
+          % (len(rows), uniq, rejected, stored, used_url), flush=True)
+    return uniq, stored
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("source",
                     choices=["pricebase", "kaitori", "clabo", "furima",
-                             "all"])
+                             "dragonstar", "all"])
     ap.add_argument("--furima-limit", type=int, default=None,
                     help="フリマ検索クエリ数の上限（テスト用）")
     ap.add_argument("--furima-interval", type=float,
@@ -1190,6 +1390,15 @@ def main():
         except Exception as e:
             print("furima: FAILED %s" % e, file=sys.stderr)
             failed.append("furima")
+    if args.source in ("dragonstar", "all"):
+        # ドラゴンスターも独立ステップ。失敗しても既存収集・生成は
+        # 止めない（Cloudflare の 403 は collect_dragonstar 内で
+        # BLOCKED として記録され、ここには上がってこない）
+        try:
+            collect_dragonstar(today, conn)
+        except Exception as e:
+            print("dragonstar: FAILED %s" % e, file=sys.stderr)
+            failed.append("dragonstar")
     conn.close()
     return 1 if failed else 0
 

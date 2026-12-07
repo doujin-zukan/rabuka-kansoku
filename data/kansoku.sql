@@ -8146,4 +8146,5 @@ INSERT INTO "runs" VALUES('2026-12-07','kaitori',1521,5,'unique=1515');
 INSERT INTO "runs" VALUES('2026-12-07','clabo',2789,129,'unique=2782');
 INSERT INTO "runs" VALUES('2026-12-07','clabo-box',15,0,'unique=15');
 INSERT INTO "runs" VALUES('2026-12-07','furima',262,0,'cards=265 with_price=9 errors=0 rate_limited=0 interval=6.0s done=262/262 resumed=0');
+INSERT INTO "runs" VALUES('2026-12-07','dragonstar',0,0,'BLOCKED HTTP 403 at https://buy.dorasuta.jp/lovelive-cardgame unique=0');
 COMMIT;
