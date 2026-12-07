@@ -179,6 +179,12 @@ def parse_pricebase(page_html):
                     price = int(pm.group(0).replace(",", ""))
             img_m = re.search(r'<img[^>]*src="([^"]+)"', li)
             img_url = html_mod.unescape(img_m.group(1)) if img_m else None
+            # PRICE BASE の <img> は WordPress サムネイル（-215x300
+            # 等）を指すため、原寸URLに正規化する（2026-12-07 画質
+            # 対応、アイカツ観測所と同じ）。原寸は接尾辞を外した
+            # URLに存在する（実測: 215×300 → 358×500）。
+            if img_url and "price-base.com" in img_url:
+                img_url = re.sub(r"-\d+x\d+(?=\.[a-z]+$)", "", img_url)
             if is_generic_image_url(img_url):
                 img_url = None
             rows.append({
@@ -294,8 +300,11 @@ def _image_url_exists(url):
     if url in _image_exists_cache:
         return _image_exists_cache[url]
     import subprocess
+    # HEAD で確認する（2026-12-07: c-labo は HEAD に正しく応答する
+    # ことを実測。GET だと原画を丸ごと落としてしまい、大量チェック
+    # が遅い）。-I はボディを取得しない。
     proc = subprocess.run(
-        ["curl", "-s", "-o", os.devnull, "--max-time", "30",
+        ["curl", "-sI", "-o", os.devnull, "--max-time", "30",
          "-A", "Mozilla/5.0", "-w", "%{http_code}", url],
         capture_output=True, text=True)
     ok = proc.stdout.strip() == "200"
@@ -326,6 +335,68 @@ def normalize_image_url(url):
     print("WARNING: stripped image URL not found, keep stamped: %s"
           % stripped, file=sys.stderr)
     return url
+
+
+def upgraded_image_url(url):
+    """一覧サムネイル（/_/ の 160px バリアント）の大きい版URLを返す。
+
+    2026-12-07 画質対応（社長指摘）: カードページで 160px の一覧
+    サムネイルが拡大表示され潰れていた。供給元の実測:
+    - 原画直リンク (data/c-labo/<ファイル名>): 店舗がアップした
+      元ファイル（実測 ~460×640）で常時配信される → 第一候補
+    - 600px バリアント (600/fit_height): 在庫時に描画された
+      カードのみ実在 → 第二候補
+    どちらも実在しなければ None（元のURLのままにする）。
+    スタンプ入りURLでもファイル名は同じなので、原画に付け替えれば
+    スタンプも同時に解消する。"""
+    if not url or "/_/" not in url:
+        return None
+    name = decoded_image_name(url)
+    if not name:
+        return None
+    direct = "https://www.c-labo-online.jp/data/c-labo/" + name
+    if _image_url_exists(direct):
+        return direct
+    raw = "%s\x00600\x00\x00t\x00fit_height" % name
+    big = ("https://www.c-labo-online.jp/data/c-labo/_/"
+           + binascii.hexlify(raw.encode()).decode() + ".jpg")
+    if _image_url_exists(big):
+        return big
+    return None
+
+
+def upgrade_image_urls(conn, today):
+    """DB内の /_/ サムネイルURLを大きい版へ付け替える独立ステップ。
+
+    対象は cards / boxes の image_url が '/_/' を含むもの。
+   付け替え先は upgraded_image_url() で実在確認できたものだけ。
+    日次では新規カード分だけが対象になる（付け替え済みは /_/ を
+    含まないため再チェックしない）。"""
+    done = 0
+    for table in ("cards", "boxes"):
+        rows = conn.execute(
+            "SELECT code, image_url FROM %s "
+            "WHERE image_url LIKE '%%/_/%%'" % table).fetchall()
+        for code, url in rows:
+            new_url = upgraded_image_url(url)
+            if new_url and new_url != url:
+                conn.execute(
+                    "UPDATE %s SET image_url = ? WHERE code = ?" % table,
+                    (new_url, code))
+                done += 1
+                if done % 50 == 0:
+                    conn.commit()
+    conn.commit()
+    conn.execute(
+        """INSERT INTO runs (date, source, fetched, stored, note)
+           VALUES (?, 'images', ?, ?, ?)
+           ON CONFLICT(date, source) DO UPDATE SET
+             fetched = excluded.fetched,
+             stored = excluded.stored, note = excluded.note""",
+        (today, done, done, "thumbnail->original upgraded"))
+    conn.commit()
+    print("images: upgraded=%d" % done)
+    return done
 
 
 GENERIC_IMAGE_BASENAMES = {"llocg0000.jpg"}
@@ -1300,7 +1371,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("source",
                     choices=["pricebase", "kaitori", "clabo", "furima",
-                             "dragonstar", "all"])
+                             "dragonstar", "images", "all"])
     ap.add_argument("--furima-limit", type=int, default=None,
                     help="フリマ検索クエリ数の上限（テスト用）")
     ap.add_argument("--furima-interval", type=float,
@@ -1392,6 +1463,13 @@ def main():
         except Exception as e:
             print("clabo: FAILED %s" % e, file=sys.stderr)
             failed.append("clabo")
+    if args.source in ("images", "all"):
+        # 画像URLの大きい版への付け替え。失敗しても他は止めない
+        try:
+            upgrade_image_urls(conn, today)
+        except Exception as e:
+            print("images: FAILED %s" % e, file=sys.stderr)
+            failed.append("images")
     if args.source in ("furima", "all"):
         # フリマは独立ステップ。失敗しても既存収集・生成は止めない
         try:
