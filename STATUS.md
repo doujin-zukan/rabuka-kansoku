@@ -647,3 +647,13 @@
   - 存在しないURLが404ではなく500になる（Xserver側の ErrorDocument 設定の問題。/404.html 自体は生成・配信されている）。サーバ側で ErrorDocument 404 を /404.html に向けるのが正しい直し方で、生成器では直せない。
   - sitemap の lastmod が全URL一律「当日」になっている（価格ページは日次更新のため概ね実態に近いが、about等の静的ページには不正確。Googleは不正確な lastmod を無視するため実害は小さい）。
 - 反映は次回の日次自動更新（04:30 JST）の生成・デプロイ時。
+
+## 画像404 35件の修正（2026-12-07、裏面監査の別件残課題を解消）
+
+- 対象：記録URLが404だった35件（カード34＋BOX1）。当日再検証でも全件、記録URL=404／スタンプ付きURL=200 を再確認した（verify-20261207/fix404_check.py、結果は verify-20261207/fix404/fix404_check_results.json）。
+- 該当カード34件：PL!S-PR-027-PR、PL!-PR-017-PR、PL!-PB1-047-SRE、PL!-PB1-008-P+、PL!HS-BP1-028-PE+、PL!N-BP1-002-P+、PL!SP-BP1-003-P+、PL!SP-PB1-023-L、PL!HS-CL1-001-CL、PL!-BP5-E03-PE、PL!SP-BP5-E01-PE、PL!SP-BP5-E10-PE、PL!-BP5-001-AR、PL!S-BP5-003-AR、PL!N-BP5-008-AR、PL!HS-SD1-008-SD、PL!-BP3-008-R+、PL!S-BP7-E01-SECE、PL!S-BP7-007-SEC、PL!SP-BP7-003-SEC、PL!N-BP7-009-P、PL!N-BP7-007-R+、PL!HS-PB1-030-L、PL!HS-BP6-006-SEC、PL!-BP6-003-P、PL!HS-BP6-007-P、PL!-PB2-000-R、PL!-PB2-001-R、PL!-PB2-009-R、PL!S-PB1-037-SRE、PL!S-PB1-044-SRE、PL!SP-PB2-010-PP、PL!SP-PB2-018-P+、PL!SP-PB1-023-SRL。BOX1件：box-346771。
+- 修正：35件全て image_url をスタンプ付き（未除去）のカードラボURLへ差し替えた。自前配信への切替が必要な件は0件（全件リモートで200）。公開分は15カード＋BOX1件で、再生成（918ページ）した dist の各ページに新URLが入っていることを確認。生成物全体で旧404 URLの参照は0件。残り19件は非公開カード（公開レアリティ対象外・販売価格5,000円未満）で個別ページ自体が無いが、DB側は修正済み（公開条件を満たした時点で正しく表示される）。
+- 目視確認：BOX（box-346771）・PL!S-BP7-007-SEC・PL!HS-CL1-001-CL の画像が表面であることを確認（いずれも SOLD OUT スタンプ付き表示）。
+- 根本原因の修正：collect.py の normalize_image_url が、スタンプ除去後のURLの実在を確認せずに記録していた。除去後URLが HTTP 200 のときだけ除去し、404等ならスタンプ入りの元URLを保持するよう変更した（確認結果はラン内キャッシュ、素のUA "Mozilla/5.0" で curl 確認）。単体検証で「除去不可URL→スタンプ保持」「除去可能URL→従来どおり除去」「スタンプなしURL→無変更」を確認済み。
+- DB修正前バックアップ：verify-20261207/kansoku-backup-before-404fix.db。
+- 反映は次回の日次自動更新（04:30 JST）の生成・デプロイ時。

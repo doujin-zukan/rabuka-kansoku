@@ -257,6 +257,26 @@ IMG_RE = re.compile(r'class="global_photo[^"]*"[^>]*data-src="([^"]+)"')
 
 SOLD_OUT_HEX = "534f4c44204f5554"  # "SOLD OUT" を hex 化したもの
 
+_image_exists_cache = {}
+
+
+def _image_url_exists(url):
+    """画像URLが実在するか (HTTP 200) を curl で確認する。
+
+    カードラボは素のUA "Mozilla/5.0" のみ許可する (fetch_curl と同じ)。
+    結果は同一ラン内でキャッシュする。
+    """
+    if url in _image_exists_cache:
+        return _image_exists_cache[url]
+    import subprocess
+    proc = subprocess.run(
+        ["curl", "-s", "-o", os.devnull, "--max-time", "30",
+         "-A", "Mozilla/5.0", "-w", "%{http_code}", url],
+        capture_output=True, text=True)
+    ok = proc.stdout.strip() == "200"
+    _image_exists_cache[url] = ok
+    return ok
+
 
 def normalize_image_url(url):
     """売り切れ商品の画像URLから SOLD OUT スタンプ指定を取り除く。
@@ -267,10 +287,20 @@ def normalize_image_url(url):
     "SOLD OUT" が入り、スタンプ入りの画像が返る。在庫ありは同位置が
     空なので、hex から "SOLD OUT" の部分だけを除けばクリーンな
     画像のURLになる (実在確認済み 2026-12-06)。
+
+    ただし除去後のURLが画像サーバーに実在しない商品がある
+    (2026-12-07 に35件で確認。スタンプ除去版だけが存在しない)。
+    その場合は壊れたURLを記録せず、スタンプ入りの元URLをそのまま
+    使う。除去は実在確認が取れたときだけ行う。
     """
-    if not url:
+    if not url or SOLD_OUT_HEX not in url:
         return url
-    return url.replace(SOLD_OUT_HEX, "")
+    stripped = url.replace(SOLD_OUT_HEX, "")
+    if _image_url_exists(stripped):
+        return stripped
+    print("WARNING: stripped image URL not found, keep stamped: %s"
+          % stripped, file=sys.stderr)
+    return url
 
 
 GENERIC_IMAGE_BASENAMES = {"llocg0000.jpg"}
