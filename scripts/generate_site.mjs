@@ -49,8 +49,7 @@ const SERIES_NAMES = {
 const RARITY_ORDER = ["SECS", "SEC+", "SECE", "SECL", "LLE", "SEC", "AR",
   "PE+", "P+", "PP", "DUO", "SRL", "RE", "CL", "RM", "PE", "P", "L",
   "L+", "R+", "R", "N", "SD", "PR+", "PR"];
-const PUBLIC_RARITIES = new Set(["SECS", "SEC+", "SECE", "SECL", "LLE",
-  "SEC", "PE+", "P+", "AR", "PP", "DUO", "SRL", "RE", "CL", "RM"]);
+// 公開レアリティ表は廃止（2026-12-07）: 公開判定は価格シグナルの有無のみ。
 const INDEX_SIZE = 100; // ラブカ指数の構成銘柄数（販売価格上位）
 
 const db = new DatabaseSync(path.join(BASE, "data", "kansoku.db"),
@@ -210,18 +209,20 @@ for (const c of byCode.values()) {
   c.chg1 = changePct(bh, 1);
   c.chg7 = changePct(bh, 7);
   c.chg30 = changePct(bh, 30);
-  // 公開判定の価格（2026-12-07 PDCA）: 最新行の価格ではなく、出典を
-  // またいで「最後に確認できた価格」の最大値で判定する。在庫0ルールで
-  // 販売価格に NULL マーカーが記録された途端、価格実績のある PR/PR+
-  // カード9種が非公開化し、ページが差分同期で削除されて 403 になる
-  // 事故があったため（ホロカでは同型で63件）。表示価格は従来どおり
+  // 公開判定（2026-12-07 社長決定：金額しきい値を廃止）: 出典をまたいで
+  // 「一度でも価格が付いた」カードは金額にかかわらず全て公開し、価格
+  // データが一度も無いカードだけを非公開にする。旧ルール（高レアリティ
+  // or 最後に確認できた価格が ¥5,000 以上）は、在庫0ルールで販売価格に
+  // NULL マーカーが記録された途端に価格実績のあるカードが非公開化し、
+  // ページが差分同期で削除されて 403 になる事故（本サイト9件・ホロカ
+  // 63件）を起こしたため廃止した。表示価格・買い時判定は従来どおり
   // 最新行ベース（売り切れは「—」）で、変えるのは公開判定だけ。
   const priceSignals = [lastKnownPrice(c.hist.clabo),
     lastKnownPrice(c.hist.pricebase), lastKnownPrice(c.hist.kaitori),
     lastKnownPrice(c.hist.dragonstar)]
     .filter((p) => p != null);
-  const curPrice = priceSignals.length ? Math.max(...priceSignals) : 0;
-  c.isPublic = PUBLIC_RARITIES.has(c.rarity) || curPrice >= 5000;
+  c.pubPrice = priceSignals.length ? Math.max(...priceSignals) : 0;
+  c.isPublic = priceSignals.length > 0;
   c.pack_key = packKey(c);
 }
 const pubs = [...byCode.values()].filter((c) => c.isPublic);
@@ -331,9 +332,9 @@ if (missingAssets.length) {
 // 価格があるのに非公開のカードの検出（PDCA 2026-12-07）: 公開判定の
 // 価格定義が壊れると、価格実績のあるカードのページが生成されなくなり、
 // 差分同期でライブから削除されてリンク切れ（403）になる（本サイトで
-// PR/PR+ 9件、ホロカで63件発生）。しきい値以上の価格シグナルがある
-// のに非公開のカードがいたら警告する。公開判定を lastKnownPrice
-// ベースに直した現行では構造的に 0 件のはずで、将来の判定変更への
+// PR/PR+ 9件、ホロカで63件発生）。一度でも価格シグナルがある（＝現行
+// ルールでは公開のはず）なのに非公開のカードがいたら警告する。検出条件
+// は公開判定と同一のため構造的に 0 件のはずで、将来の判定変更への
 // 回帰ガードとして置く。
 const pricedUnpublished = [...byCode.values()].filter((c) => {
   if (c.isPublic) return false;
@@ -341,7 +342,7 @@ const pricedUnpublished = [...byCode.values()].filter((c) => {
     lastKnownPrice(c.hist.pricebase), lastKnownPrice(c.hist.kaitori),
     lastKnownPrice(c.hist.dragonstar)]
     .filter((p) => p != null);
-  return sig.length && Math.max(...sig) >= 5000;
+  return sig.length > 0;
 });
 console.log(`[品質ガード] 価格があるのに非公開のカード: ${pricedUnpublished.length} 件`);
 if (pricedUnpublished.length) {
