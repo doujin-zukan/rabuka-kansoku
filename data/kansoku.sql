@@ -9299,6 +9299,7 @@ INSERT INTO "prices" VALUES('PL!-BP8-005-P','clabo','2026-12-08',80,13);
 INSERT INTO "prices" VALUES('PL!-BP8-008-P','clabo','2026-12-08',50,13);
 INSERT INTO "prices" VALUES('PL!N-BP8-006-R','clabo','2026-12-08',50,3);
 INSERT INTO "prices" VALUES('PL!S-CL1-003-CL','clabo','2026-12-08',380,28);
+INSERT INTO "prices" VALUES('PL!HS-PB1-019-N','clabo','2026-12-08',180,2);
 CREATE TABLE runs (
   date TEXT NOT NULL,
   source TEXT NOT NULL,
@@ -9325,7 +9326,7 @@ INSERT INTO "runs" VALUES('2026-12-08','pricebase',402,0,'unique=401');
 INSERT INTO "runs" VALUES('2026-12-08','kaitori',1533,0,'unique=1527');
 INSERT INTO "runs" VALUES('2026-12-08','clabo',2790,85,'unique=2783');
 INSERT INTO "runs" VALUES('2026-12-08','clabo-box',15,0,'unique=15');
-INSERT INTO "runs" VALUES('2026-12-08','furima',174,1,'cards=175 with_price=10 errors=0 rate_limited=0 interval=6.0s done=174/174 resumed=0');
+INSERT INTO "runs" VALUES('2026-12-08','furima',173,1,'cards=175 with_price=10 errors=0 rate_limited=0 interval=6.0s done=173/173 resumed=1');
 INSERT INTO "runs" VALUES('2026-12-08','images',0,0,'thumbnail->original upgraded');
 INSERT INTO "runs" VALUES('2026-12-08','dragonstar',0,0,'BLOCKED HTTP 403 at https://buy.dorasuta.jp/lovelive-cardgame unique=0');
 COMMIT;
