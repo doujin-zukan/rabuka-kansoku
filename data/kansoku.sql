@@ -2814,7 +2814,7 @@ INSERT INTO "cards" VALUES('PL!N-BP3-003-P','桜坂しずく','P','PL!N','bp3','
 INSERT INTO "cards" VALUES('PL!N-BP3-004-P','朝香果林','P','PL!N','bp3','ブースターパックvol.3 夏、はじまる。','2026-12-05','2026-12-08','https://www.c-labo-online.jp/data/c-labo/product/llocg3-077.jpg');
 INSERT INTO "cards" VALUES('PL!N-BP3-005-P','宮下 愛','P','PL!N','bp3','ブースターパックvol.3 夏、はじまる。','2026-12-05','2026-12-08','https://www.c-labo-online.jp/data/c-labo/product/llocg3-078.jpg');
 INSERT INTO "cards" VALUES('PL!N-BP3-006-P','近江彼方','P','PL!N','bp3','ブースターパックvol.3 夏、はじまる。','2026-12-05','2026-12-08','https://www.c-labo-online.jp/data/c-labo/product/llocg3-079.jpg');
-INSERT INTO "cards" VALUES('LL-PR-007-PR','エネルギーカード［高坂穂乃果＆高海千歌］（エリア予選物販特典）','PR','LL','pr','','2026-12-06','2026-12-08',NULL);
+INSERT INTO "cards" VALUES('LL-PR-007-PR','エネルギーカード［高坂穂乃果＆高海千歌］（エリア予選物販特典）','PR','LL','pr','','2026-12-06','2026-12-08','/assets/card-img/ll-pr-007-pr.jpg');
 INSERT INTO "cards" VALUES('PL!SP-PB1-014-PR','嵐 千砂都','PR','PL!SP','pb1','','2026-12-06','2026-12-08','/assets/card-img/pl_sp-pb1-014-pr.jpg');
 INSERT INTO "cards" VALUES('PL!HS-PR-044-PR','徒町小鈴(Lovelive!Days 2027年1月号付録)','PR','PL!HS','pr','','2026-12-06','2026-12-08','/assets/card-img/pl_hs-pr-044-pr.jpg');
 INSERT INTO "cards" VALUES('PL!HS-PR-047-PR','エネルギーカード［Link Live Dream 〜おいでよ！石川大観光II〜］','PR','PL!HS','pr','プロモーションカード','2026-12-06','2026-12-08','/assets/card-img/pl_hs-pr-047-pr.jpg');
