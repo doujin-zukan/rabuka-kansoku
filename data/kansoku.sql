@@ -3099,6 +3099,7 @@ INSERT INTO "furima_stats" VALUES('PL!-BP8-003-SEC','2026-12-07',NULL,NULL,0);
 INSERT INTO "furima_stats" VALUES('PL!-BP6-003-SEC','2026-12-07',NULL,NULL,0);
 INSERT INTO "furima_stats" VALUES('PL!-BP6-007-SEC','2026-12-07',NULL,NULL,0);
 INSERT INTO "furima_stats" VALUES('PL!HS-BP8-008-SEC','2026-12-07',9275,9275,2);
+INSERT INTO "furima_stats" VALUES('PL!SP-BP5-005-SEC','2026-12-08',NULL,NULL,0);
 CREATE TABLE prices (
   code TEXT NOT NULL,
   source TEXT NOT NULL,
@@ -9276,6 +9277,28 @@ INSERT INTO "prices" VALUES('PL!N-BP8-030-L','clabo','2026-12-08',180,45);
 INSERT INTO "prices" VALUES('PL!N-BP8-031-L','clabo','2026-12-08',150,19);
 INSERT INTO "prices" VALUES('PL!HS-BP8-019-L','clabo','2026-12-08',280,84);
 INSERT INTO "prices" VALUES('PL!HS-BP8-021-L','clabo','2026-12-08',80,5);
+INSERT INTO "prices" VALUES('PL!SP-BP1-031-PE','clabo','2026-12-08',280,17);
+INSERT INTO "prices" VALUES('PL!HS-BP1-008-P','clabo','2026-12-08',200,45);
+INSERT INTO "prices" VALUES('PL!S-BP2-009-P','clabo','2026-12-08',280,12);
+INSERT INTO "prices" VALUES('PL!HS-BP2-013-N','clabo','2026-12-08',50,12);
+INSERT INTO "prices" VALUES('PL!S-BP2-024-L','clabo','2026-12-08',480,47);
+INSERT INTO "prices" VALUES('PL!S-PB1-038-SRE','clabo','2026-12-08',480,14);
+INSERT INTO "prices" VALUES('PL!S-PB1-042-SRE','clabo','2026-12-08',380,8);
+INSERT INTO "prices" VALUES('PL!-BP3-006-P','clabo','2026-12-08',50,37);
+INSERT INTO "prices" VALUES('PL!N-PB1-020-R','clabo','2026-12-08',50,26);
+INSERT INTO "prices" VALUES('PL!SP-BP5-001-SEC','clabo','2026-12-08',5280,5);
+INSERT INTO "prices" VALUES('PL!SP-BP5-005-SEC','clabo','2026-12-08',NULL,0);
+INSERT INTO "prices" VALUES('PL!-BP5-006-AR','clabo','2026-12-08',280,14);
+INSERT INTO "prices" VALUES('PL!-BP5-005-P','clabo','2026-12-08',50,33);
+INSERT INTO "prices" VALUES('PL!N-BP7-006-P','clabo','2026-12-08',150,26);
+INSERT INTO "prices" VALUES('PL!S-BP7-003-R+','clabo','2026-12-08',50,46);
+INSERT INTO "prices" VALUES('PL!-BP5-022-SRL','clabo','2026-12-08',100,5);
+INSERT INTO "prices" VALUES('PL!-BP8-001-P','clabo','2026-12-08',50,21);
+INSERT INTO "prices" VALUES('PL!-BP8-004-P','clabo','2026-12-08',50,8);
+INSERT INTO "prices" VALUES('PL!-BP8-005-P','clabo','2026-12-08',80,13);
+INSERT INTO "prices" VALUES('PL!-BP8-008-P','clabo','2026-12-08',50,13);
+INSERT INTO "prices" VALUES('PL!N-BP8-006-R','clabo','2026-12-08',50,3);
+INSERT INTO "prices" VALUES('PL!S-CL1-003-CL','clabo','2026-12-08',380,28);
 CREATE TABLE runs (
   date TEXT NOT NULL,
   source TEXT NOT NULL,
@@ -9302,6 +9325,7 @@ INSERT INTO "runs" VALUES('2026-12-08','pricebase',402,0,'unique=401');
 INSERT INTO "runs" VALUES('2026-12-08','kaitori',1533,0,'unique=1527');
 INSERT INTO "runs" VALUES('2026-12-08','clabo',2790,85,'unique=2783');
 INSERT INTO "runs" VALUES('2026-12-08','clabo-box',15,0,'unique=15');
-INSERT INTO "runs" VALUES('2026-12-08','furima',173,0,'cards=174 with_price=10 errors=0 rate_limited=0 interval=6.0s done=173/173 resumed=0');
+INSERT INTO "runs" VALUES('2026-12-08','furima',174,1,'cards=175 with_price=10 errors=0 rate_limited=0 interval=6.0s done=174/174 resumed=0');
+INSERT INTO "runs" VALUES('2026-12-08','images',0,0,'thumbnail->original upgraded');
 INSERT INTO "runs" VALUES('2026-12-08','dragonstar',0,0,'BLOCKED HTTP 403 at https://buy.dorasuta.jp/lovelive-cardgame unique=0');
 COMMIT;
