@@ -427,6 +427,14 @@ def is_generic_image_url(url):
       商品画像未登録時の既定画像として使う）
     - ファイル名が空 = NO IMAGE プレースホルダが返るURL
     """
+    # PRICE BASE 型のプレースホルダ（coming-soon.jpg 等）も汎用画像
+    # として捨てる（PDCA 2026-12-09、アイカツ観測所からの横展開。
+    # プレースホルダは HTTP 200 で返るため、放置すると「画像あり」
+    # と誤判定される）。
+    if url and any(m in url.lower() for m in
+                   ("coming-soon", "coming_soon", "noimage",
+                    "no-image", "no_image", "placeholder")):
+        return True
     name = decoded_image_name(url)
     if name is None:
         return False
