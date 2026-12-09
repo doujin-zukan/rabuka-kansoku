@@ -9744,11 +9744,17 @@ INSERT INTO "prices" VALUES('PL!N-BP8-025-L','clabo','2026-12-09',80,46);
 INSERT INTO "prices" VALUES('PL!N-BP8-026-L','clabo','2026-12-09',200,56);
 INSERT INTO "prices" VALUES('PL!N-BP8-027-L','clabo','2026-12-09',100,29);
 INSERT INTO "prices" VALUES('PL!N-BP8-028-L','clabo','2026-12-09',80,46);
-INSERT INTO "prices" VALUES('PL!N-BP8-029-L','clabo','2026-12-09',1480,10);
 INSERT INTO "prices" VALUES('PL!N-BP8-031-L','clabo','2026-12-09',150,19);
 INSERT INTO "prices" VALUES('PL!S-CL1-004-CL','clabo','2026-12-09',280,33);
 INSERT INTO "prices" VALUES('PL!S-CL1-006-CL','clabo','2026-12-09',200,30);
 INSERT INTO "prices" VALUES('PL!S-CL1-008-CL','clabo','2026-12-09',580,33);
+INSERT INTO "prices" VALUES('PL!S-BP2-016-N','clabo','2026-12-09',200,53);
+INSERT INTO "prices" VALUES('PL!S-PB1-010-N','clabo','2026-12-09',50,22);
+INSERT INTO "prices" VALUES('PL!S-BP3-004-P','clabo','2026-12-09',50,29);
+INSERT INTO "prices" VALUES('PL!S-BP3-024-L','clabo','2026-12-09',780,50);
+INSERT INTO "prices" VALUES('PL!S-BP6-013-N','clabo','2026-12-09',80,39);
+INSERT INTO "prices" VALUES('PL!SP-PB2-E15-LLE','clabo','2026-12-09',NULL,0);
+INSERT INTO "prices" VALUES('PL!N-BP8-029-L','clabo','2026-12-09',1480,8);
 CREATE TABLE runs (
   date TEXT NOT NULL,
   source TEXT NOT NULL,
@@ -9783,6 +9789,6 @@ INSERT INTO "runs" VALUES('2026-12-09','kaitori',1534,13,'unique=1528');
 INSERT INTO "runs" VALUES('2026-12-09','clabo',2790,164,'unique=2783');
 INSERT INTO "runs" VALUES('2026-12-09','clabo-box',15,0,'unique=15');
 INSERT INTO "runs" VALUES('2026-12-09','images',0,0,'thumbnail->original upgraded');
-INSERT INTO "runs" VALUES('2026-12-09','furima',174,1,'cards=175 with_price=10 errors=0 rate_limited=0 interval=6.0s done=174/174 resumed=0');
+INSERT INTO "runs" VALUES('2026-12-09','furima',173,1,'cards=175 with_price=9 errors=0 rate_limited=0 interval=6.0s done=173/173 resumed=1');
 INSERT INTO "runs" VALUES('2026-12-09','dragonstar',0,0,'BLOCKED HTTP 403 at https://buy.dorasuta.jp/lovelive-cardgame unique=0');
 COMMIT;
