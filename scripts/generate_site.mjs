@@ -149,6 +149,16 @@ function lastKnownRow(hist) {
   }
   return null;
 }
+// 表示専用の販売価格（2026-12-10 検証指摘）：最新行の価格が在庫0の
+// NULL マーカー、または店舗の売り切れプレースホルダである 0 のときは
+// 実価格として表示せず、価格が付いた最直近の行へフォールバックする。
+// どこにも実価格が無ければ null（表示は「—」）。公開判定・指数・
+// 順位などの計算には使わない。
+function sellPriceForDisp(card) {
+  if (card.sell?.price != null && card.sell.price > 0) return card.sell.price;
+  if (card.sellKnown?.price != null && card.sellKnown.price > 0) return card.sellKnown.price;
+  return null;
+}
 // 変化記録方式のため、任意日の価格は「その日以前の最終記録」で引く
 function valueAt(hist, date) {
   let v = null;
@@ -191,7 +201,7 @@ function weightedAvg(hist) {
     const end = i + 1 < hist.length ? hist[i + 1].date : today;
     const d = Math.max(1, daysBetween(hist[i].date, end) +
       (i + 1 === hist.length ? 1 : 0));
-    if (hist[i].price != null) { // 価格なし期間は加重に含めない
+    if (hist[i].price != null && hist[i].price > 0) { // 価格なし期間は加重に含めない（0は売り切れプレースホルダで実価格ではない）
       sum += hist[i].price * d;
       days += d;
     }
@@ -465,6 +475,24 @@ for (const c of pubs) c.pack_name = packName(c.pack_key, packGroups.get(c.pack_k
 const packList = [...packGroups.entries()].map(([key, members]) => ({
   key, members, name: packName(key, members),
 })).sort((a, b) => a.key.localeCompare(b.key));
+
+// カード一覧の「弾」プルダウン用に、表示名が同一の弾を1つの選択肢へ
+// まとめたグループ（例：「プロモーションカード」がシリーズ別キーで
+// 複数回出る重複の除去。2026-12-10 検証指摘）。表示名の正規化はせず、
+// 完全に同一の文字列だけを束ねる。value は対象キーのカンマ列挙で、
+// 絞り込み側は「いずれかのキーに一致」で判定する。
+const packOptionGroups = [];
+{
+  const byName = new Map();
+  for (const p of packList) {
+    if (!byName.has(p.name)) {
+      const g = { name: p.name, keys: [] };
+      byName.set(p.name, g);
+      packOptionGroups.push(g);
+    }
+    byName.get(p.name).keys.push(p.key);
+  }
+}
 
 const rarityGroups = new Map();
 for (const c of pubs) {
@@ -818,7 +846,12 @@ function thumbHtml(item, cls = "thumb") {
     ? ` style="width:${s[0]}px;height:${s[1]}px;display:inline-flex;align-items:center;justify-content:center"`
     : "";
   if (item.image_url) {
-    return `<img class="${cls}" src="${esc(item.image_url)}" alt="${esc(item.name)}" loading="lazy"${sizeAttr}>`;
+    // メイン写真（card-photo）以外の一覧サムネイルは、隣に同名のリンクが
+    // 常にある装飾画像。alt にカード名を入れるとテキスト抽出や読み上げで
+    // 名前が2回繰り返されるため、装飾側の alt は空にする（2026-12-10
+    // 検証指摘：トップとランキングの表でカード名が二重表示）。
+    const alt = cls === "card-photo" ? esc(item.name) : "";
+    return `<img class="${cls}" src="${esc(item.image_url)}" alt="${alt}" loading="lazy"${sizeAttr}>`;
   }
   return `<span class="${cls} ph"${phStyle}>画像なし</span>`;
 }
@@ -844,7 +877,7 @@ function cardHtml(c, rank = null, thumbCls = "thumb", trend = null) {
 <div class="code">${esc(c.code)}</div>
 <span class="chip rarity">${esc(c.rarity)}</span><span class="chip">${esc(c.pack_name)}</span>
 </div></div>
-<div class="price-row"><span>販売価格</span><span><b>${yen(c.sell?.price ?? c.sellKnown?.price ?? null)}</b> ${trendBadge}</span></div>
+<div class="price-row"><span>販売価格</span><span><b>${yen(sellPriceForDisp(c))}</b> ${trendBadge}</span></div>
 <div class="price-row"><span>${c.buyDispLabel}</span><b>${yen(c.buyDisp?.price ?? null)}</b></div>
 ${sparkline(bh)}
 ${c.judge.key === "none" ? "" : `<div style="margin-top:8px">${judgeBadge(c.judge)}</div>`}
@@ -1053,7 +1086,7 @@ const clientData = {
     img: c.image_url ?? null,
     pack: c.pack_name, packKey: c.pack_key,
     sell: c.sell?.price ?? null,
-    sellDisp: c.sell?.price ?? c.sellKnown?.price ?? null,
+    sellDisp: sellPriceForDisp(c),
     buy: c.buy?.price ?? null,
     buyK: c.buyKaitori?.price ?? null,
     buyD: c.buyDragonstar?.price ?? null,
@@ -1128,9 +1161,9 @@ page("all-card/index.html", "/all-card/", "カード一覧",
   `<h1>カード一覧</h1>
 <p class="muted">上位レアリティ中心に${pubs.length}種を収録。価格は${today}時点の記録です。</p>
 <div class="controls">
-<input type="search" id="q" placeholder="カード名・型番で検索（例：優木せつ菜 / SECE / bp8）" aria-label="カード検索">
-<select id="pack" aria-label="弾で絞り込み"><option value="">すべての弾</option>${packList.map((p) =>
-  `<option value="${esc(p.key)}">${esc(p.name)}</option>`).join("")}</select>
+<input type="search" id="q" placeholder="カード名・型番で検索" aria-label="カード検索">
+<select id="pack" aria-label="弾で絞り込み"><option value="">すべての弾</option>${packOptionGroups.map((g) =>
+  `<option value="${esc(g.keys.join(","))}">${esc(g.name)}</option>`).join("")}</select>
 <select id="rarity" aria-label="レアリティで絞り込み"><option value="">すべてのレアリティ</option>${rarityList.map(([r]) =>
   `<option value="${esc(r)}">${esc(r)}</option>`).join("")}</select>
 <select id="sort" aria-label="並び替え">
@@ -1192,7 +1225,7 @@ page("all-card/index.html", "/all-card/", "カード一覧",
   function apply(){
     var s = q.value.trim().toLowerCase();
     current = DATA.filter(function(c){
-      if (pack.value && c.packKey !== pack.value) return false;
+      if (pack.value && pack.value.split(',').indexOf(c.packKey) < 0) return false;
       if (rarity.value && c.rarity !== rarity.value) return false;
       if (s && c.name.toLowerCase().indexOf(s)<0 && c.code.toLowerCase().indexOf(s)<0 &&
           c.rarity.toLowerCase()!==s && c.pack.toLowerCase().indexOf(s)<0) return false;
@@ -1246,7 +1279,7 @@ ${indexStats(indexSeries)}
 ${indexMembers.map((m) => {
     const cur = valueAt(m.hist, today);
     const ratio = cur != null ? cur / m.basePrice : null;
-    return `<tr><td><a href="/card/${slug(m.card.code)}/">${esc(m.card.name)}</a><div class="code small muted">${esc(m.card.code)}</div></td><td>${esc(m.card.rarity)}</td><td>${yen(m.basePrice)}</td><td>${yen(cur)}</td><td>${ratio != null ? (ratio * 100).toFixed(1) : "—"}</td></tr>`;
+    return `<tr><td><a href="/card/${slug(m.card.code)}/">${esc(m.card.name)}</a> <span class="code small muted">${esc(m.card.code)}</span></td><td>${esc(m.card.rarity)}</td><td>${yen(m.basePrice)}</td><td>${yen(cur)}</td><td>${ratio != null ? (ratio * 100).toFixed(1) : "—"}</td></tr>`;
   }).join("")}
 </table>`,
   { active: "index" });
@@ -1295,14 +1328,16 @@ ${indexStats(boxIndexSeries)}
 ${boxIndexMembers.map((m) => {
     const cur = valueAt(m.hist, today);
     const ratio = cur != null ? cur / m.basePrice : null;
-    return `<tr><td><a href="/box/${m.box.code}/">${esc(m.box.name)}</a></td><td>${esc(m.box.kind)}</td><td>${yen(m.basePrice)}</td><td>${yen(cur)}</td><td>${ratio != null ? (ratio * 100).toFixed(1) : "—"}</td></tr>`;
+    return `<tr><td><a href="/box/${m.box.code}/">${esc(m.box.name)}</a> <span class="code small muted">${esc(m.box.code)}</span></td><td>${esc(m.box.kind)}</td><td>${yen(m.basePrice)}</td><td>${yen(cur)}</td><td>${ratio != null ? (ratio * 100).toFixed(1) : "—"}</td></tr>`;
   }).join("")}
 </table>`,
   { mode: "box" });
 
 for (const b of boxes) {
   const hist = b.hist;
-  const prices = hist.map((h) => h.price);
+  // カード側統計と同じく、NULL（価格なし）行と 0（売り切れプレース
+  // ホルダ）を除いてから最安/最高を出す
+  const prices = hist.map((h) => h.price).filter((p) => p != null && p > 0);
   page(`box/${b.code}/index.html`, `/box/${b.code}/`,
     `${b.name} の価格`,
     `${b.name}（未開封${b.kind}）の販売価格と価格推移。`,
@@ -1328,7 +1363,7 @@ for (const b of boxes) {
 <div class="panel">${priceChart([{ label: "販売価格（カードラボ）", color: "#2563eb", hist }])}</div>
 <table><tr><th>記録日</th><th>価格</th><th>在庫</th></tr>
 ${[...hist].reverse().map((h) =>
-  `<tr><td>${h.date}</td><td>${yen(h.price)}</td><td>${h.stock == null ? "受付中" : h.stock + "個"}</td></tr>`).join("")}
+  `<tr><td>${h.date}</td><td>${yen(h.price != null && h.price > 0 ? h.price : null)}</td><td>${h.stock == null ? "受付中" : h.stock + "個"}</td></tr>`).join("")}
 </table>
 <p class="muted small">価格は変化した日だけ記録しています。記録の無い日は前回記録と同価格です。観測開始 ${b.first_seen}／最終確認 ${b.last_seen}。出典：<a href="https://www.c-labo-online.jp/" rel="nofollow">カードラボ</a>。</p>`,
     { mode: "box" });
@@ -1340,13 +1375,34 @@ page("mylist/index.html", "/mylist/", "ポートフォリオ",
 `<h1>ポートフォリオ</h1>
 <p class="muted">カード・BOXページの「ポートフォリオに追加」で登録した商品をここでまとめて確認できます。登録内容はこの端末のブラウザ内にだけ保存されます。</p>
 <div id="totals" class="panel" style="display:none"></div>
+<div id="undo" class="panel" style="display:none"></div>
 <div id="empty" class="panel muted" style="display:none">まだ登録がありません。<a href="/all-card/">カード一覧</a>や<a href="/box/">BOX一覧</a>から気になる商品を追加してください。</div>
 <div class="cards" id="results"></div>
+<div class="panel" style="margin-top:14px">
+<p style="margin:0 0 6px"><b>共有・引き継ぎ用URL</b></p>
+<p class="muted small" style="margin:0 0 8px">登録リストはこの端末のブラウザ内に保存されます。下のURLをブックマークやメモに残しておくと、ブラウザや端末を変えても、そのURLを開くだけで今のリストを復元できます。</p>
+<input type="text" id="share-url" readonly value="" style="width:100%;box-sizing:border-box;padding:8px">
+</div>
 <script src="/assets/cards-data.js?v=${DATA_V}"></script>
 <script>
 (function(){
 var cards = {}; window.RABUKA_DATA.cards.forEach(function(c){ cards[c.code]=c;});
 var boxes = {}; window.RABUKA_DATA.boxes.forEach(function(b){ boxes[b.code]=b;});
+// 引き継ぎURL（?c=コード列）で開かれたら、そのリストを現在のブラウザへ
+// 復元する（2026-12-10 社長指摘：ブラウザを変えるとポートフォリオが
+// 消える）。保存キーは app.js の KEY（rabuka-mylist）と一致させること。
+// 復元後はパラメータを消し、再読み込みで再適用されないようにする。
+try {
+  if (typeof location !== 'undefined' && location.search) {
+    var cm = /[?&]c=([^&]*)/.exec(location.search);
+    if (cm) {
+      var restored = decodeURIComponent(cm[1]).split(',').filter(function(x){ return cards[x] || boxes[x]; });
+      try { localStorage.setItem('rabuka-mylist', JSON.stringify(restored)); } catch(e) {}
+      if (typeof history !== 'undefined' && history.replaceState) history.replaceState(null, '', location.pathname);
+    }
+  }
+} catch(e) {}
+var lastRemoved = null;
 var results = document.getElementById('results'), empty = document.getElementById('empty');
 function yen(n){ return n==null? '—': '¥' + n.toLocaleString('ja-JP');}
 function buyRow(c){
@@ -1394,6 +1450,30 @@ totals.innerHTML = '<div class="price-row"><span>販売価格の合計</span><b>
 '<div class="price-row"><span>買取価格の合計</span><b>' + yen(buySum) + '</b></div>' +
 '<p class="muted small" style="margin:6px 0 0">' + note + '</p>';
 }
+// 引き継ぎURLは現在のリスト内容で常に更新する
+var shareInput = document.getElementById('share-url');
+if (shareInput && typeof location !== 'undefined') {
+shareInput.value = location.origin + '/mylist/?c=' + list.map(function(x){ return encodeURIComponent(x); }).join(',');
+}
+// 「外す」の誤操作対策：削除直後は「元に戻す」を出す（確認ダイアログで
+// 作業を止めない形。2026-12-10 検証指摘）
+var undo = document.getElementById('undo');
+if (undo) {
+if (lastRemoved && list.indexOf(lastRemoved) < 0) {
+var removedName = (cards[lastRemoved] && cards[lastRemoved].name) || (boxes[lastRemoved] && boxes[lastRemoved].name) || lastRemoved;
+undo.style.display = '';
+undo.innerHTML = '「' + removedName + '」を外しました。<button class="btn ghost" type="button" data-undo="1" style="padding:4px 12px;font-size:12px;margin-left:8px">元に戻す</button>';
+var undoBtns = undo.querySelectorAll('[data-undo]');
+if (undoBtns.length) undoBtns[0].addEventListener('click', function(){
+window.RabukaMylist.toggle(lastRemoved);
+lastRemoved = null;
+render();
+});
+} else {
+undo.style.display = 'none';
+undo.innerHTML = '';
+}
+}
 results.innerHTML = list.map(function(code){
 if (cards[code]) {
 var c = cards[code];
@@ -1418,7 +1498,8 @@ return '';
 }).join('');
 results.querySelectorAll('[data-remove]').forEach(function(btn){
 btn.addEventListener('click', function(){
-window.RabukaMylist.toggle(btn.getAttribute('data-remove'));
+lastRemoved = btn.getAttribute('data-remove');
+window.RabukaMylist.toggle(lastRemoved);
 render();
 });
 });
@@ -1436,16 +1517,21 @@ for (const c of pubs) {
 const j = c.judge;
 const srcLabel = j.src === "clabo"? "販売価格（カードラボ）": "買取目安（PRICE BASE）";
 const bh = baseHist(c);
-const prices = bh.map((h) => h.price);
+// 統計は価格が付いた記録だけで計算する。在庫0の状態変化マーカー
+// （price=NULL）まで含めると Math.min が null を 0 に化けさせ、
+// 「最安 ¥0」という実在しない価格が表示される（2026-12-10 検証指摘）。
+// 店舗の売り切れプレースホルダである 0 も実価格ではないため除く。
+const prices = bh.map((h) => h.price).filter((p) => p != null && p > 0);
 // 販売価格タイルの表示値：在庫0で最新行が NULL のときは、在庫があった
 // 時点の最直近の収集価格を、その記録日と現在の在庫0とあわせて表示する
 // （2026-12-07 社長指示）。価格が一度も付いたことのないカードは従来
 // どおり「—」。判定・変動率などの計算は従来どおり最新行ベース。
-const sellDisp = c.sell?.price ?? c.sellKnown?.price ?? null;
-const sellSub = c.sell?.price != null
+const sellKnownPos = c.sellKnown && c.sellKnown.price > 0 ? c.sellKnown : null;
+const sellDisp = sellPriceForDisp(c);
+const sellSub = c.sell?.price != null && c.sell.price > 0
   ? `在庫 ${c.sell.stock?? "—"}枚／${c.sell.date}記録`
-  : c.sellKnown
-    ? `${c.sellKnown.date}記録の価格／現在 在庫${c.sell?.stock ?? 0}枚`
+  : sellKnownPos
+    ? `${sellKnownPos.date}記録の価格／現在 在庫${c.sell?.stock ?? 0}枚`
     : c.sell? `在庫 ${c.sell.stock?? "—"}枚／${c.sell.date}記録`: "";
 page(`card/${slug(c.code)}/index.html`, `/card/${slug(c.code)}/`,
 `${c.name}${c.code} の価格`,
@@ -1494,22 +1580,22 @@ ${(c.buy || c.buyKaitori || c.buyDragonstar)? `<p class="muted small" style="mar
 ${c.hist.clabo.length? `<h2>販売価格の記録</h2>
 <table><tr><th>記録日</th><th>価格</th><th>在庫</th></tr>
 ${[...c.hist.clabo].reverse().map((h) =>
-`<tr><td>${h.date}</td><td>${yen(h.price)}</td><td>${h.stock == null? "—": h.stock + "枚"}</td></tr>`).join("")}
+`<tr><td>${h.date}</td><td>${yen(h.price != null && h.price > 0 ? h.price : null)}</td><td>${h.stock == null? "—": h.stock + "枚"}</td></tr>`).join("")}
 </table>`: ""}
 ${c.hist.pricebase.length? `<h2>買取目安の記録（PRICE BASE）</h2>
 <table><tr><th>記録日</th><th>価格</th></tr>
 ${[...c.hist.pricebase].reverse().map((h) =>
-`<tr><td>${h.date}</td><td>${yen(h.price)}</td></tr>`).join("")}
+`<tr><td>${h.date}</td><td>${yen(h.price != null && h.price > 0 ? h.price : null)}</td></tr>`).join("")}
 </table>`: ""}
 ${c.hist.kaitori.length? `<h2>買取価格の記録（カードラボ買取）</h2>
 <table><tr><th>記録日</th><th>価格</th><th>募集</th></tr>
 ${[...c.hist.kaitori].reverse().map((h) =>
-`<tr><td>${h.date}</td><td>${yen(h.price)}</td><td>${h.stock == null? "受付中": h.stock + "枚まで"}</td></tr>`).join("")}
+`<tr><td>${h.date}</td><td>${yen(h.price != null && h.price > 0 ? h.price : null)}</td><td>${h.stock == null? "受付中": h.stock + "枚まで"}</td></tr>`).join("")}
 </table>`: ""}
 ${c.hist.dragonstar.length? `<h2>買取価格の記録（ドラゴンスター）</h2>
 <table><tr><th>記録日</th><th>価格</th></tr>
 ${[...c.hist.dragonstar].reverse().map((h) =>
-`<tr><td>${h.date}</td><td>${yen(h.price)}</td></tr>`).join("")}
+`<tr><td>${h.date}</td><td>${yen(h.price != null && h.price > 0 ? h.price : null)}</td></tr>`).join("")}
 </table>`: ""}
 ${c.fstats.length? `<h2>フリマ相場の記録（Yahoo!フリマ）</h2>
 <table><tr><th>記録日</th><th>平均</th><th>中央値</th><th>出品数</th></tr>
@@ -1523,17 +1609,18 @@ ${[...c.fstats].reverse().map((h) =>
 page("ranking/index.html", "/ranking/", "高額ランキング",
 "ラブカの販売価格・買取目安の高額ランキング。",
 `<h1>高額ランキング</h1>
-<h2>販売価格（カードラボ）</h2>
+<p class="muted">目次：<a href="#rank-sell">販売価格（カードラボ）</a>／<a href="#rank-buy">買取目安（PRICE BASE）</a>／<a href="#rank-kaitori">買取価格（カードラボ買取）</a></p>
+<h2 id="rank-sell">販売価格（カードラボ）</h2>
 <table><tr><th>順位</th><th>カード</th><th>レアリティ</th><th>販売価格</th><th>前日比</th><th>判定</th></tr>
 ${bySellDesc.filter((c) => c.sell).slice(0, 100).map((c, i) =>
-`<tr><td><span class="rank-badge${i < 3? " r" + (i + 1): ""}">${i + 1}</span></td><td>${thumbHtml(c, "thumb-s")}<a href="/card/${slug(c.code)}/">${esc(c.name)}</a><div class="code small muted">${esc(c.code)}</div></td><td>${esc(c.rarity)}</td><td><b>${yen(c.sell.price ?? c.sellKnown?.price ?? null)}</b></td><td>${chgBadge(c.chg1) || "—"}</td><td>${judgeBadge(c.judge)}</td></tr>`).join("")}
+`<tr><td><span class="rank-badge${i < 3? " r" + (i + 1): ""}">${i + 1}</span></td><td>${thumbHtml(c, "thumb-s")}<a href="/card/${slug(c.code)}/">${esc(c.name)}</a><div class="code small muted">${esc(c.code)}</div></td><td>${esc(c.rarity)}</td><td><b>${yen(sellPriceForDisp(c))}</b></td><td>${chgBadge(c.chg1) || "—"}</td><td>${judgeBadge(c.judge)}</td></tr>`).join("")}
 </table>
-<h2>買取目安（PRICE BASE）</h2>
+<h2 id="rank-buy">買取目安（PRICE BASE）</h2>
 <table><tr><th>順位</th><th>カード</th><th>レアリティ</th><th>買取目安</th><th>判定</th></tr>
 ${byBuyDesc.filter((c) => c.buy).slice(0, 100).map((c, i) =>
 `<tr><td><span class="rank-badge${i < 3? " r" + (i + 1): ""}">${i + 1}</span></td><td>${thumbHtml(c, "thumb-s")}<a href="/card/${slug(c.code)}/">${esc(c.name)}</a><div class="code small muted">${esc(c.code)}</div></td><td>${esc(c.rarity)}</td><td><b>${yen(c.buy.price)}</b></td><td>${judgeBadge(c.judge)}</td></tr>`).join("")}
 </table>
-<h2>買取価格（カードラボ買取）</h2>
+<h2 id="rank-kaitori">買取価格（カードラボ買取）</h2>
 <table><tr><th>順位</th><th>カード</th><th>レアリティ</th><th>買取価格</th><th>判定</th></tr>
 ${byBuyKaitoriDesc.filter((c) => c.buyKaitori).slice(0, 100).map((c, i) =>
 `<tr><td><span class="rank-badge${i < 3? " r" + (i + 1): ""}">${i + 1}</span></td><td>${thumbHtml(c, "thumb-s")}<a href="/card/${slug(c.code)}/">${esc(c.name)}</a><div class="code small muted">${esc(c.code)}</div></td><td>${esc(c.rarity)}</td><td><b>${yen(c.buyKaitori.price)}</b></td><td>${judgeBadge(c.judge)}</td></tr>`).join("")}
