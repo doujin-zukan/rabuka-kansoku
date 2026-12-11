@@ -236,6 +236,87 @@ function baseHist(card) {
   return card.hist.clabo.length ? card.hist.clabo : card.hist.pricebase;
 }
 
+// 市況解説文（2026-12-11 社長承認）: 価格データからテンプレートで
+// 自動生成する。文章量を増やして自動広告のページ内ディスプレイを
+// 差し込まれやすくし、検索インデックスの材料も増やすのが目的。
+// 実データがある項目だけで文を組み立て、無い項目の文は出さない。
+// 派生数値（増減率・差額・比率）はここで機械的に計算する。
+// 価格の定義は表示と一致させる：販売価格は sellPriceForDisp と同じく
+// 在庫0の NULL マーカー・売り切れプレースホルダ 0 を実価格とせず、
+// 価格が付いた最直近の記録へフォールバックする。買取は表示用の
+// buyDisp（カードラボ買取→ドラゴンスター→PRICE BASE買取目安）を使う。
+function marketCommentary(c, sellDisp) {
+  const sents = [];
+  if (c.pack_name && c.rarity) {
+    sents.push(`${esc(c.name)}（${esc(c.code)}）は${esc(c.pack_name)}収録、レアリティ${esc(c.rarity)}のカードです。`);
+  }
+  const sellCurrent = c.sell?.price != null && c.sell.price > 0;
+  const sellRow = sellCurrent ? c.sell
+    : (c.sellKnown?.price != null && c.sellKnown.price > 0 ? c.sellKnown : null);
+  if (sellDisp != null && sellRow) {
+    if (sellCurrent) {
+      sents.push(`販売価格は${sellRow.date}記録で${yen(sellDisp)}です。`);
+    } else {
+      sents.push(`在庫があった${sellRow.date}時点の販売価格は${yen(sellDisp)}で、現在は在庫がありません。`);
+    }
+  }
+  // 価格推移（販売価格の記録が2時点以上ある場合のみ）
+  const priced = c.hist.clabo.filter((h) => h.price != null && h.price > 0);
+  if (priced.length >= 2) {
+    const cur = priced[priced.length - 1];
+    let past = null, period = "";
+    for (const days of [30, 7]) {
+      const target = addDays(cur.date, -days);
+      if (c.hist.clabo[0].date <= target) {
+        const v = valueAt(c.hist.clabo, target);
+        if (v != null && v > 0) { past = v; period = `直近${days}日`; break; }
+      }
+    }
+    if (past == null && priced[0].date < cur.date && priced[0].price > 0) {
+      past = priced[0].price;
+      period = `観測開始（${priced[0].date}）から現在まで`;
+    }
+    if (past != null) {
+      const pct = (cur.price - past) / past * 100;
+      const pctAbs = Math.abs(pct).toFixed(1);
+      if (pct >= 5) {
+        sents.push(`${period}では${yen(past)}から${yen(cur.price)}へ約${pctAbs}%上昇しており、相場は強含みです。`);
+      } else if (pct > 0.5) {
+        sents.push(`${period}では${yen(past)}から${yen(cur.price)}へ約${pctAbs}%の小幅な上昇となっています。`);
+      } else if (pct <= -5) {
+        sents.push(`${period}では${yen(past)}から${yen(cur.price)}へ約${pctAbs}%下落しており、相場は弱含みです。`);
+      } else if (pct < -0.5) {
+        sents.push(`${period}では${yen(past)}から${yen(cur.price)}へ約${pctAbs}%の小幅な下落となっています。`);
+      } else {
+        sents.push(`${period}の価格は${yen(past)}から${yen(cur.price)}で、大きな変動はなく横ばいです。`);
+      }
+    }
+  }
+  // 買取との比較（販売価格が無いカードは買取価格だけを述べる）
+  const buyPrice = c.buyDisp?.price != null && c.buyDisp.price > 0
+    ? c.buyDisp.price : null;
+  if (sellDisp == null && buyPrice != null) {
+    sents.push(`${c.buyDispLabel}は${c.buyDisp.date}記録で${yen(buyPrice)}です。`);
+  }
+  if (sellDisp != null && buyPrice != null) {
+    const buy = buyPrice;
+    if (buy < sellDisp) {
+      const ratio = Math.round(buy / sellDisp * 100);
+      sents.push(`${c.buyDispLabel}は${yen(buy)}で、販売価格との差は${yen(sellDisp - buy)}（買取は販売価格の約${ratio}%）です。`);
+    } else if (buy > sellDisp) {
+      sents.push(`${c.buyDispLabel}は${yen(buy)}で、販売価格を上回っています。`);
+    } else {
+      sents.push(`${c.buyDispLabel}は${yen(buy)}で、販売価格と同額です。`);
+    }
+  }
+  // フリマ相場（枠が余る場合のみ）
+  if (sents.length < 4 && c.furima && c.furima.count > 0 && c.furima.median != null && c.furima.median > 0) {
+    sents.push(`Yahoo!フリマでは出品${c.furima.count}件、出品価格の中央値は${yen(c.furima.median)}です。`);
+  }
+  if (sents.length < 2) return "";
+  return `<h2>市況解説</h2>\n<p>${sents.slice(0, 4).join("")}</p>\n`;
+}
+
 for (const c of byCode.values()) {
   c.sell = latest(c.hist.clabo);
   c.sellKnown = lastKnownRow(c.hist.clabo); // 表示専用フォールバック
@@ -1576,7 +1657,7 @@ ${j.key === "none" ? "" : `<div style="margin:8px 0">${judgeBadge(j, ' style="fo
 </div>
 ${(c.buy || c.buyKaitori || c.buyDragonstar)? `<p class="muted small" style="margin-top:10px">買取は出典ごとに併記しています。買取目安（PRICE BASE）は相場の目安、買取価格（カードラボ買取）はカードラボの買取店舗の公表価格${c.buyDragonstar? "、買取価格（ドラゴンスター）はドラゴンスターのネット買取の公表価格": ""}です。販売価格（カードラボ）とは出典・性質が異なるため、買取側の価格が販売価格を上回る場合があります。</p>`: ""}
 <p style="margin-top:14px"><button class="btn ghost" type="button" data-mylist="${esc(c.code)}">☆ ポートフォリオに追加</button></p>
-<h2>価格推移</h2>
+${marketCommentary(c, sellDisp)}<h2>価格推移</h2>
 <div class="panel">${priceChart([
 { label: "販売価格（カードラボ）", color: "#d97706", hist: c.hist.clabo},
 { label: "買取目安（PRICE BASE）", color: "#2563eb", hist: c.hist.pricebase},
