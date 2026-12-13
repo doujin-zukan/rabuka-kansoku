@@ -94,16 +94,26 @@ RARITIES = {
 }
 
 CODE_RE = re.compile(
-    r"(PL![A-Z]*|LL)-([A-Za-z]{1,4}\d{0,2})-([A-Za-z]?\d{1,3})"
+    r"(PL![A-Z]*|LL!?)-([A-Za-z]{1,4}\d{0,2})-([A-Za-z]?\d{1,3})"
     r"(?:-([A-Za-z]{1,4}\+?))?"
 )
+
+# 型番パースに失敗して捨てた行の記録（PDCA 2026-12-13）。
+# BP8 の LLE は型番が「LL!-bp8-E22-LLE」と LL! 表記で、旧 CODE_RE
+# （LL のみ許可）に一致せず全5種が無言で捨てられていた。捨てた
+# 型番は main() で stderr と runs テーブルに残し、次に同型が起き
+# たら気づけるようにする。
+UNPARSED_CODES = []
 
 
 def normalize_code(raw):
     s = unicodedata.normalize("NFKC", raw).strip().upper().replace(" ", "")
-    m = re.match(r"^LL-PL([A-Z]*)-(.+)$", s)
+    s = s.strip("()")
+    m = re.match(r"^LL-PL!?([A-Z]*)-(.+)$", s)
     if m:
         s = "PL!" + m.group(1) + "-" + m.group(2)
+    # LL! 表記（BP8 LLE等）は既存の LL 表記（BP7 LLE等）へ寄せる
+    s = re.sub(r"^LL!-", "LL-", s)
     return s
 
 
@@ -111,6 +121,8 @@ def parse_code(raw):
     s = normalize_code(raw)
     m = CODE_RE.fullmatch(s)
     if not m:
+        if s and s not in UNPARSED_CODES:
+            UNPARSED_CODES.append(s)
         return None
     series, product, _serial, rarity = m.groups()
     if rarity is not None and rarity not in RARITIES:
@@ -1805,6 +1817,20 @@ def main():
         except Exception as e:
             print("dragonstar: FAILED %s" % e, file=sys.stderr)
             failed.append("dragonstar")
+    if UNPARSED_CODES:
+        # 型番が解釈できず捨てたカードがある。無言で落とさず
+        # stderr と runs に残す（PDCA 2026-12-13、LL! 表記欠落）。
+        note = "unparsed codes dropped: " + ",".join(UNPARSED_CODES[:50])
+        print("WARNING " + note, file=sys.stderr)
+        try:
+            conn.execute(
+                """INSERT OR REPLACE INTO runs
+                   (date, source, fetched, stored, note)
+                   VALUES (?, 'unparsed', ?, 0, ?)""",
+                (today, len(UNPARSED_CODES), note))
+            conn.commit()
+        except Exception:
+            pass
     conn.close()
     return 1 if failed else 0
 
