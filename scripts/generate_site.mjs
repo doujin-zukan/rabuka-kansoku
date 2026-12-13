@@ -1651,6 +1651,16 @@ page("mylist/index.html", "/mylist/", "ポートフォリオ",
 <div id="totals" class="panel" style="display:none"></div>
 <div id="undo" class="panel" style="display:none"></div>
 <div id="empty" class="panel muted" style="display:none">まだ登録がありません。<a href="/all-card/">カード一覧</a>や<a href="/box/">BOX一覧</a>から気になる商品を追加してください。</div>
+<div id="sortbar" style="display:none;margin:14px 0 10px;align-items:center;gap:8px;flex-wrap:wrap">
+<label for="sort-select"><b>並び替え</b></label>
+<select id="sort-select" style="padding:8px 10px;font-size:16px;border:1px solid #ddd6c4;border-radius:10px;background:#fff">
+<option value="registered">登録順</option>
+<option value="sell-desc">販売価格が高い順</option>
+<option value="sell-asc">販売価格が低い順</option>
+<option value="buy-desc">買取価格が高い順</option>
+<option value="buy-asc">買取価格が低い順</option>
+</select>
+</div>
 <div class="cards" id="results"></div>
 <div class="panel" style="margin-top:14px">
 <p style="margin:0 0 6px"><b>共有・引き継ぎ用URL</b></p>
@@ -1678,6 +1688,39 @@ try {
 } catch(e) {}
 var lastRemoved = null;
 var results = document.getElementById('results'), empty = document.getElementById('empty');
+// 並び替え（2026-12-13 社長指示）：登録順（従来）を残し、販売価格・
+// 買取価格の高額順／低額順を選べる。選択は端末内に保存する。
+// 価格が無いものは方向によらず最後に置き、同額は登録順を保つ。
+var SORT_KEY = 'rabuka-mylist-sort';
+var sortMode = 'registered';
+try { sortMode = localStorage.getItem(SORT_KEY) || 'registered'; } catch(e) {}
+if (['registered','sell-desc','sell-asc','buy-desc','buy-asc'].indexOf(sortMode) < 0) sortMode = 'registered';
+var sortSelect = document.getElementById('sort-select');
+if (sortSelect) {
+sortSelect.value = sortMode;
+sortSelect.addEventListener('change', function(){
+sortMode = sortSelect.value;
+try { localStorage.setItem(SORT_KEY, sortMode); } catch(e) {}
+render();
+});
+}
+function priceOf(code, kind){
+if (cards[code]) return kind === 'buy' ? cards[code].buyDisp : cards[code].sellDisp;
+if (boxes[code]) return kind === 'buy' ? null : boxes[code].price;
+return null;
+}
+function sortedList(list){
+if (sortMode === 'registered') return list;
+var kind = sortMode.indexOf('buy') === 0 ? 'buy' : 'sell';
+var dir = sortMode.slice(-4) === 'desc' ? -1 : 1;
+return list.map(function(code, i){ return { code: code, i: i, p: priceOf(code, kind) }; })
+.sort(function(a, b){
+if (a.p == null && b.p == null) return a.i - b.i;
+if (a.p == null) return 1;
+if (b.p == null) return -1;
+return a.p !== b.p ? (a.p - b.p) * dir : a.i - b.i;
+}).map(function(x){ return x.code; });
+}
 function yen(n){ return n==null? '—': '¥' + n.toLocaleString('ja-JP');}
 function buyRow(c){
 return '<div class="price-row"><span>'+c.buyDispLabel+'</span><b>'+yen(c.buyDisp)+'</b></div>';
@@ -1748,7 +1791,9 @@ undo.style.display = 'none';
 undo.innerHTML = '';
 }
 }
-results.innerHTML = list.map(function(code){
+var sortbar = document.getElementById('sortbar');
+if (sortbar) sortbar.style.display = list.length > 1 ? 'flex' : 'none';
+results.innerHTML = sortedList(list).map(function(code){
 if (cards[code]) {
 var c = cards[code];
 return '<div class="card"><div class="card-top">' + thumb(c) + '<div class="card-main">' +
