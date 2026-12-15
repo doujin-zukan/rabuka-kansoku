@@ -216,7 +216,7 @@ function judge(card) {
   const cur = latest(hist).price;
   // 現在価格が NULL（売り切れ等で価格なし）のときは判定しない
   if (cur == null) return { key: "none", label: "価格未取得", src };
-  const min = Math.min(...hist.filter((h) => h.price != null)
+  const min = Math.min(...hist.filter((h) => h.price != null && h.price > 0)
     .map((h) => h.price));
   if (days < 14) {
     return { key: "pending", label: "観測中", src, days, cur, min,
@@ -1171,11 +1171,11 @@ function priceChart(series, { height = 220 } = {}) {
   // 記録が当日分しかない系列でも繰り越しの線が引けるよう、その
   // 場合のみ右端を1日分広げる（2026-12-07 アイプリで発生）。
   const needsPad = series.some((s) => {
-    const r = s.hist.filter((h) => h.price != null);
+    const r = s.hist.filter((h) => h.price != null && h.price > 0);
     return r.length && r[0].date >= today;
   });
   const t1 = Math.max(Date.parse(today), t0 + 86400000) + (needsPad ? 86400000 : 0);
-  const prices = all.map((h) => h.price).filter((v) => v != null);
+  const prices = all.map((h) => h.price).filter((v) => v != null && v > 0);
   if (!prices.length) return "";
   let min = Math.min(...prices), max = Math.max(...prices);
   if (min === max) { min = Math.floor(min * 0.9); max = Math.ceil(max * 1.1) || 1; }
@@ -1193,7 +1193,7 @@ function priceChart(series, { height = 220 } = {}) {
   // NULL 行は価格なしへの状態変化マーカーで価格の「記録」ではない
   // ため読み飛ばし、実記録点にはドットを打って判読可能にする。
   const lines = series.map((s) => {
-    const recs = s.hist.filter((h) => h.price != null);
+    const recs = s.hist.filter((h) => h.price != null && h.price > 0);
     if (!recs.length) return "";
     const chartVal = (d) => {
       let v = null;
