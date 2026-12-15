@@ -29,6 +29,8 @@ function adsenseEnv(name, fallback) {
 const ADSENSE_CODE = adsenseEnv("ADSENSE_CODE", DEFAULT_ADSENSE_CODE);
 const ADSENSE_SLOT_HTML =
   adsenseEnv("ADSENSE_SLOT_HTML", DEFAULT_ADSENSE_SLOT_HTML);
+// カードページ下部用2枠目（2026-12-15、RPM改善。ラブカだけ手動枠1つのため追加）
+const ADSENSE_BOTTOM_SLOT_HTML = adsenseEnv("ADSENSE_BOTTOM_SLOT_HTML", DEFAULT_ADSENSE_SLOT_HTML);
 
 const PACK_NAMES = {
   bp1: "ブースターパック vol.1",
@@ -1052,7 +1054,7 @@ ${nav.toggle}
 </div></header>
 <main>
 ${ADSENSE_SLOT_HTML ? `<div class="ad-slot">${ADSENSE_SLOT_HTML}</div>\n` : ""}${body}
-</main>
+${p.startsWith("/card/") && ADSENSE_BOTTOM_SLOT_HTML ? `<div class="ad-slot">${ADSENSE_BOTTOM_SLOT_HTML}</div>\n` : ""}</main>
 <footer><div class="inner">
 ${p === "/" ? `<section style="margin:8px 0 4px;text-align:left"><h2 style="font-size:22px;font-weight:700;color:#1c1917;margin:0 0 10px">運営者のブログ</h2><p style="margin:0 0 8px"><a href="https://kurousagi-investor.com/" style="font-size:20px;color:#1a73e8;text-decoration:none">黒うさぎの秘密のアトリエ</a></p><p style="font-size:16px;color:#6b7280;line-height:1.6;margin:0">31歳で資産6,000万円を突破したとある投資家のブログ。海外旅行、トレカ投資、子育てなどセミリタイア生活のリアルを記録しています</p></section>` : ""}
 </div></footer>
