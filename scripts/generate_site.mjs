@@ -2026,6 +2026,56 @@ ${[...c.fstats].reverse().map((h) =>
 }
 
 // ---------- ランキング ----------
+// ---------- ランキングFAQ（検索意図対応） ----------
+// 実データ（ランキング1位等）から生成し、データが無い問は出さない。
+// 可視本文と FAQPage JSON-LD で同じ文面を使う（aHtml はリンク付き版）。
+function faqSection(faqs) {
+  if (!faqs.length) return { html: "", jsonLd: "" };
+  const html = `<h2>よくある質問</h2>\n` + faqs.map((f) =>
+    `<h3>${esc(f.q)}</h3>\n<p>${f.aHtml ?? esc(f.a)}</p>`).join("\n");
+  const obj = {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: faqs.map((f) => ({
+      "@type": "Question",
+      name: f.q,
+      acceptedAnswer: { "@type": "Answer", text: f.a },
+    })),
+  };
+  const jsonLd = `<script type="application/ld+json">${JSON.stringify(obj).replace(/</g, "\\u003c")}</script>\n`;
+  return { html, jsonLd };
+}
+
+const rankingFaqs = [];
+// 一番高いカードは表示価格（sellPriceForDisp）の降順で決める（表示と出典を一致させる）。
+const topSell = [...pubs].filter((c) => sellPriceForDisp(c) > 0)
+  .sort((a, b) => sellPriceForDisp(b) - sellPriceForDisp(a))[0];
+if (topSell) {
+  const sellCurrent = topSell.sell?.price != null && topSell.sell.price > 0;
+  const sellRow = sellCurrent ? topSell.sell : topSell.sellKnown;
+  const a = `販売価格（カードラボ）では、${topSell.name}（${topSell.code}・${topSell.rarity}）が一番高く、${yen(sellPriceForDisp(topSell))}（${sellRow.date}記録）です。` +
+    (sellCurrent ? "" : "現在は在庫がなく、在庫があった時点の価格を表示しています。") +
+    "買取目安・買取価格では順位が異なるため、このページの各ランキングで出典ごとに確認できます。";
+  rankingFaqs.push({
+    q: "ラブカで一番高いカードは？",
+    a,
+    aHtml: esc(a).replace(esc(`${topSell.name}（${topSell.code}・${topSell.rarity}）`),
+      `<a href="/card/${slug(topSell.code)}/">${esc(topSell.name)}（${esc(topSell.code)}・${esc(topSell.rarity)}）</a>`),
+  });
+}
+const topKaitori = [...pubs].filter((c) => c.buyKaitori?.price > 0)
+  .sort((a, b) => b.buyKaitori.price - a.buyKaitori.price)[0];
+rankingFaqs.push({
+  q: "ラブカの買取価格はどこで確認できますか？",
+  a: "このページの「買取価格（カードラボ買取）」ランキングと各カードページで確認できます。" +
+    (topKaitori ? `現在の最高買取は${topKaitori.name}（${topKaitori.code}）の${yen(topKaitori.buyKaitori.price)}（カードラボ買取、${topKaitori.buyKaitori.date}記録）です。` : "") +
+    "カードページでは、PRICE BASEの買取目安も出典付きで併記しています。買取目安は実店舗の買取価格ではなく相場の目安です。",
+});
+rankingFaqs.push({
+  q: "ランキングの価格はいつ更新されますか？出典はどこですか？",
+  a: "価格は毎日記録して更新しています。出典は、販売価格がカードラボ、買取価格がカードラボ買取、買取目安がPRICE BASEです。在庫がないカードの販売価格は、直近に在庫があった時点の価格とその記録日を表示しています。出典ごとに性質が異なるため、価格は単純比較できません。",
+});
+const rankingFaq = faqSection(rankingFaqs);
 page("ranking/index.html", "/ranking/", "ラブカで一番高いカード｜高額ランキング・買取価格・相場",
 "ラブカで一番高いカードは？販売価格・買取目安の高額ランキング。値段の高い順に毎日記録。",
 `<h1>高額ランキング</h1>
@@ -2044,7 +2094,8 @@ ${byBuyDesc.filter((c) => c.buy).slice(0, 100).map((c, i) =>
 <table><tr><th>順位</th><th>カード</th><th>レアリティ</th><th>買取価格</th><th>判定</th></tr>
 ${byBuyKaitoriDesc.filter((c) => c.buyKaitori).slice(0, 100).map((c, i) =>
 `<tr><td><span class="rank-badge${i < 3? " r" + (i + 1): ""}">${i + 1}</span></td><td>${thumbHtml(c, "thumb-s")}<a href="/card/${slug(c.code)}/">${esc(c.name)}</a><div class="code small muted">${esc(c.code)}</div></td><td>${esc(c.rarity)}</td><td><b>${yen(c.buyKaitori.price)}</b></td><td>${judgeBadge(c.judge)}</td></tr>`).join("")}
-</table>`);
+</table>
+${rankingFaq.html}`, { extraHead: rankingFaq.jsonLd });
 
 // ---------- 弾・レアリティの一覧ハブ ----------
 // /pack/ と /rarity/ に index が無いとサーバが403を返し、ハブURLが死ぬため一覧ページを置く（2026-12-07 SEO診断）。
