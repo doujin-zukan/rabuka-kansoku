@@ -592,6 +592,42 @@ if (pricedUnpublished.length) {
   }
 }
 
+// 同一型番・同一レアリティのバリアント潰れ検出（PDCA 2026-12-17
+// 横展開監査）: PB1 SRE の星柄/マル柄加工は code+_p1/_p2 の複合キーで
+// 分離するのが正。素 code のまま仕様マーカー名のカードが残っていたら
+// 潰れた旧行（価格混線）として警告する。あわせて収集器が runs に
+// 残した直近の衝突（collisions=）も生成時に表面化する。
+const variantHits = [];
+for (const c of byCode.values()) {
+  if (!/_p\d+$/.test(c.code) && /[（(][^（()）]*加工[）)]\s*$/.test(c.name)) {
+    variantHits.push(`未分離バリアント ${c.code} ${c.name}`);
+  }
+  const m = c.code.match(/^(.+)_p([12])$/);
+  if (m && !byCode.has(`${m[1]}_p${m[2] === "1" ? "2" : "1"}`)) {
+    variantHits.push(`片割れバリアント ${c.code} ${c.name}`);
+  }
+}
+const lastRunDate = runs.length ? runs[runs.length - 1].date : "";
+const latestCollisionRuns = runs.filter(
+  (r) => r.note && r.note.includes("collisions=") &&
+    r.date >= addDays(lastRunDate, -1));
+for (const r of latestCollisionRuns) {
+  variantHits.push(`収集衝突 ${r.date} ${r.source}: ${r.note}`);
+}
+console.log(`[品質ガード] バリアント潰れ/衝突: ${variantHits.length} 件`);
+if (variantHits.length) {
+  const l = `バリアント潰れ/衝突 ${variantHits.length} 件: ` +
+    variantHits.join(" / ");
+  console.log(`::warning::[品質ガード] ${l}`);
+  console.warn(`⚠⚠⚠ [品質ガード] ${l}`);
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    try {
+      fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+        `\n### ⚠ 品質ガード警告\n- ${l}\n`);
+    } catch { /* サマリー書き込み失敗はビルドを止めない */ }
+  }
+}
+
 // BOX・デッキの定価（メーカー希望小売価格・税込）は静的データで持つ。
 // 収集（collect.py）の対象外なので日次収集で消えることはない。
 // 出典・確認日は box_list_prices.json 内に記録。未確認の商品は載せない。

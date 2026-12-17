@@ -209,7 +209,10 @@ def parse_pricebase(page_html):
     return rows
 
 
-CLABO_EXCLUDE = ("プレイ用特価品",)
+# 鑑定品は同一カードでも相場が別物で、名前にも鑑定表記が付くため
+# 通常品と同一 code で衝突する（2026-12-17 横展開監査: PL!N-BP4-007-SEC
+# の鑑定品が通常品を上書きし DB 名が鑑定表記になっていた）。
+CLABO_EXCLUDE = ("プレイ用特価品", "鑑定済み")
 
 
 def parse_clabo_text(text):
@@ -487,11 +490,15 @@ def parse_clabo_html(page_html):
             img = extract_image_url(block)
             if img:
                 for r in parse_clabo_text(text):
-                    images.setdefault(r["code"], img)
+                    # 仕様バリアント（星柄/マル柄加工）は画像も別物
+                    # なので、複合キー（code+_p1/_p2）で紐付ける
+                    images.setdefault(
+                        variant_code(r["code"], r["name"]), img)
     rows = parse_clabo_text("\n".join(lines))
     for r in rows:
-        if r["code"] in images:
-            r["image_url"] = images[r["code"]]
+        key = variant_code(r["code"], r["name"])
+        if key in images:
+            r["image_url"] = images[key]
     return rows
 
 
@@ -764,11 +771,13 @@ def migrate(conn):
     conn.commit()
 
 
-def runs_note(conn, source, today, fetched, unique):
+def runs_note(conn, source, today, fetched, unique, extra=""):
     """runs.note を組み立てる。fetched が前回 (前日まで) の半分未満に
     激減していたら警告を残す（2026-12-06 の1ページだけ取得事故の
     再発検知。警告は stderr にも出す）。"""
     note = "unique=" + str(unique)
+    if extra:
+        note += " " + extra
     prev = conn.execute(
         "SELECT fetched FROM runs WHERE source = ? AND date < ? "
         "ORDER BY date DESC LIMIT 1", (source, today)).fetchone()
@@ -801,7 +810,94 @@ def drop_shared_images(by_code, source):
                     r["image_url"] = None
 
 
+# 同一型番・同一レアリティの仕様バリアント（PDCA 2026-12-17 横展開監査）。
+# プレミアムブースター PB1 の SRE 6種（PL!SP-PB1-038〜043-SRE）は
+# 星柄加工／マル柄加工の2仕様が同一 code で販売・買取とも別価格
+# （買取 星柄 ¥1,500〜2,200 / マル柄 ¥300〜800）なのに、code 主キーで
+# 1件に潰れ、価格履歴が混線していた。同定キーは code＋仕様マーカーの
+# 複合キーとし、既知マーカーは _p1/_p2 を code 末尾に付けて分離する。
+# マーカー→接尾辞は出現有無に依らない固定対応（片方だけのランでも
+# 同じ code になる）。未知の名前違い衝突は自動分離せず（出典側の
+# 型番誤記を別カード化しないため）、衝突として集計・警告・runs 記録する。
+VARIANT_MARKERS = {"星柄加工": "_p1", "マル柄加工": "_p2"}
+_VARIANT_RE = re.compile(r"[（(]([^（()）]*加工)[）)]\s*$")
+
+
+def variant_code(code, name):
+    """名前末尾の既知仕様マーカー（星柄加工等）があれば code に
+    _p1/_p2 を付けた複合キーを返す。無ければ code のまま。"""
+    if re.search(r"_p\d+$", code):
+        return code
+    m = _VARIANT_RE.search(unicodedata.normalize("NFKC", name or ""))
+    if m and m.group(1) in VARIANT_MARKERS:
+        return code + VARIANT_MARKERS[m.group(1)]
+    return code
+
+
+def _collision_key_name(name):
+    s = unicodedata.normalize("NFKC", name or "")
+    return re.sub(r"\s+", "", s)
+
+
+def detect_collisions(rows, source):
+    """同一 code（バリアント分離後）に名前違い、または同名で価格違いの
+    行が複数ある衝突を集計し、stderr 警告＋runs 用の要約文字列を返す。
+    無言で上書きしないための検出（分離は既知マーカーのみ）。"""
+    groups = {}
+    for r in rows:
+        groups.setdefault(r["code"], []).append(r)
+    hits = []
+    for code, rs in sorted(groups.items()):
+        if len(rs) < 2:
+            continue
+        names = {_collision_key_name(r["name"]) for r in rs}
+        prices = {r["price"] for r in rs if r.get("price") is not None}
+        if len(names) > 1 or len(prices) > 1:
+            detail = "/".join(
+                "%s:%s" % (r["name"], r.get("price")) for r in rs)
+            hits.append("%s[%s]" % (code, detail))
+    for h in hits[:20]:
+        print("WARNING: %s code collision (same code, different "
+              "name/price): %s" % (source, h), file=sys.stderr)
+    if not hits:
+        return ""
+    return "collisions=%d %s" % (len(hits), " ".join(hits[:10]))
+
+
 def store(conn, rows, source, today):
+    # 仕様バリアントを複合キーへ分離してから衝突検出・重複除去する
+    rows = [dict(r, code=variant_code(r["code"], r["name"]))
+            for r in rows]
+    collision_note = detect_collisions(rows, source)
+    # 両バリアントが揃ったランでは、旧・潰れた素 code の行（混線した
+    # 価格履歴ごと）を置換として除去する。片方だけのランでは消さない
+    # （代替データが無い状態でページを消さないため）。
+    present = {r["code"] for r in rows}
+    replaced = []
+    for code in sorted(present):
+        m = re.match(r"^(.+)_p1$", code)
+        if m and (m.group(1) + "_p2") in present \
+                and m.group(1) not in present:
+            base = m.group(1)
+            cur = conn.execute(
+                "DELETE FROM cards WHERE code = ?", (base,))
+            if cur.rowcount:
+                conn.execute(
+                    "DELETE FROM prices WHERE code = ?", (base,))
+                try:
+                    conn.execute(
+                        "DELETE FROM furima_stats WHERE code = ?",
+                        (base,))
+                except Exception:
+                    pass
+                replaced.append(base)
+                print("WARNING: %s legacy collapsed variant replaced: "
+                      "%s -> %s_p1/%s_p2" % (source, base, base, base),
+                      file=sys.stderr)
+    if replaced:
+        collision_note = (collision_note + " " if collision_note else "") \
+            + "variant_split_replaced=%d %s" % (
+                len(replaced), ",".join(replaced))
     by_code = {}
     for r in rows:
         cur = by_code.get(r["code"])
@@ -880,7 +976,8 @@ def store(conn, rows, source, today):
              stored = MAX(runs.stored, excluded.stored),
              note = excluded.note""",
         (today, source, len(rows), stored,
-         runs_note(conn, source, today, len(rows), len(by_code))))
+         runs_note(conn, source, today, len(rows), len(by_code),
+                   collision_note)))
     conn.commit()
     return len(by_code), stored
 
@@ -1051,9 +1148,16 @@ def furima_stats_for(items, card):
     if card["rarity"] and len(parts) >= 4:
         weak = _furima_norm(parts[1] + parts[2] + card["rarity"])
     name_norm = _furima_norm(furima_search_name(card["name"]))
+    # 仕様バリアント（星柄/マル柄加工）は型番が同一のため、出品
+    # タイトルに仕様表記が無いものはどちらの相場か同定できない。
+    _vm = _VARIANT_RE.search(
+        unicodedata.normalize("NFKC", card["name"] or ""))
+    variant_word = _vm.group(1).replace("加工", "") if _vm else None
     sel = []
     for _id, title, price in items:
         t = unicodedata.normalize("NFKC", title)
+        if variant_word and variant_word not in t:
+            continue
         if any(w in t for w in FURIMA_SET_WORDS):
             continue
         if "PSA" in t.upper():
@@ -1595,11 +1699,14 @@ def selfhost_all(conn, today):
         for code, name, url in conn.execute(
                 "SELECT code, name, image_url FROM boxes"):
             rows.append((code, name, None, None, url, "boxes"))
-    # 同一URLを別名義で共有するものは混線疑いとして除外
+    # 同一URLを別名義で共有するものは混線疑いとして除外。ただし
+    # 仕様バリアント（code+_p1/_p2）は店舗が同一画像ファイルを使う
+    # ため、素 code が同じ共有は混線とみなさない（2026-12-17）。
     by_url = {}
     for r in rows:
         if r[4] and r[4].startswith("http"):
-            by_url.setdefault(r[4], set()).add((r[1], r[2]))
+            by_url.setdefault(r[4], set()).add(
+                (re.sub(r"_p\d+$", "", r[0]), r[2]))
     shared_bad = {u for u, s in by_url.items() if len(s) > 1}
     tasks = []
     kept = 0
@@ -1645,13 +1752,14 @@ def selfhost_all(conn, today):
                                         payload.get("last")))
                 continue
             prev = seen_hash.get(payload["sha"])
-            if prev and prev != (name, rarity):
+            base_code = re.sub(r"_p\d+$", "", code)
+            if prev and prev != (base_code, rarity):
                 dup_hash += 1
                 unresolved += 1
                 unresolved_list.append((code, name, rarity,
                                         "dup-hash with %s" % (prev,)))
                 continue
-            seen_hash[payload["sha"]] = (name, rarity)
+            seen_hash[payload["sha"]] = (base_code, rarity)
             slug = _slug_all(code)
             path = os.path.join(_CARD_IMG_DIR_ALL,
                                 slug + "." + payload["ext"])
