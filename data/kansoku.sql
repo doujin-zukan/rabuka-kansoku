@@ -13428,9 +13428,9 @@ INSERT INTO "runs" VALUES('2026-12-19','pricebase',537,0,'unique=535 collisions=
 INSERT INTO "runs" VALUES('2026-12-19','kaitori',1564,199,'unique=1564');
 INSERT INTO "runs" VALUES('2026-12-19','clabo',2796,160,'unique=2796');
 INSERT INTO "runs" VALUES('2026-12-19','clabo-box',17,1,'unique=17');
-INSERT INTO "runs" VALUES('2026-12-19','images',1,1,'thumbnail->original upgraded');
-INSERT INTO "runs" VALUES('2026-12-19','selfhost_all',78,78,'saved=78 kept=2818 unresolved=0 dup_hash=0 shared_bad=0');
-INSERT INTO "runs" VALUES('2026-12-19','furima',195,1,'cards=196 with_price=10 errors=0 rate_limited=0 interval=6.0s done=195/195 resumed=0');
+INSERT INTO "runs" VALUES('2026-12-19','images',0,0,'thumbnail->original upgraded');
+INSERT INTO "runs" VALUES('2026-12-19','selfhost_all',0,0,'saved=0 kept=2896 unresolved=0 dup_hash=0 shared_bad=0');
+INSERT INTO "runs" VALUES('2026-12-19','furima',194,1,'cards=196 with_price=9 errors=0 rate_limited=0 interval=6.0s done=194/194 resumed=1');
 INSERT INTO "runs" VALUES('2026-12-19','dragonstar',0,0,'BLOCKED HTTP 403 at https://buy.dorasuta.jp/lovelive-cardgame unique=0');
 INSERT INTO "runs" VALUES('2026-12-19','unparsed',65,0,'unparsed codes dropped: PYHN-PR-001-PR,IKZL-PR-001-PR,IKZL-PR-002-PR,PL!SP-SD2-023-SD2,PL!N-SD2-002-SD2,PL!N-SD2-003-SD2,PL!N-SD2-004-SD2,PL!N-SD2-005-SD2,PL!N-SD2-008-SD2,PL!N-SD2-010-SD2,PL!N-SD2-012-SD2,PL!N-SD2-015-SD2,PL!N-SD2-016-SD2,PL!N-SD2-017-SD2,PL!N-SD2-019-SD2,PL!N-SD2-022-SD2,PL!N-SD2-024-SD2,PL!N-SD2-025-SD2,PL!SP-SD1-003-SD2,PL!SP-SD1-011-SD2,PL!SP-SD1-019-SD2,PL!SP-SD1-020-SD2,PL!SP-SD1-024-SD2,PL!SP-SD2-001-SD2,PL!SP-SD2-002-SD2,PL!SP-SD2-003-SD2,PL!SP-SD2-004-SD2,PL!SP-SD2-005-SD2,PL!SP-SD2-006-SD2,PL!SP-SD2-007-SD2,PL!SP-SD2-008-SD2,PL!SP-SD2-009-SD2,PL!SP-SD2-010-SD2,PL!SP-SD2-011-SD2,PL!SP-SD2-012-SD2,PL!SP-SD2-013-SD2,PL!SP-SD2-014-SD2,PL!SP-SD2-015-SD2,PL!SP-SD2-016-SD2,PL!SP-SD2-017-SD2,PL!SP-SD2-018-SD2,PL!SP-SD2-019-SD2,PL!SP-SD2-020-SD2,PL!SP-SD2-021-SD2,PL!SP-SD2-022-SD2,PL!SP-SD2-024-SD2,PL!SP-SD2-025-SD2,PL!N-SD1-001-SD2,PL!N-SD1-004-SD2,PL!N-SD1-006-SD2');
 COMMIT;
